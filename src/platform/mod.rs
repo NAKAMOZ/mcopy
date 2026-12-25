@@ -92,6 +92,16 @@ pub use windows::WindowsMenu as Platform;
 #[cfg(target_os = "windows")]
 pub use windows::{legacy_hklm_entries_present, uninstall_all_users};
 
+/// Resolve the user's home directory via `dirs` (consistent across platforms).
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+pub(crate) fn home_dir() -> anyhow::Result<String> {
+    dirs::home_dir()
+        .map(|p| p.to_string_lossy().into_owned())
+        .ok_or_else(|| {
+            anyhow::anyhow!("Could not determine the home directory")
+        })
+}
+
 /// Install the context menu, replacing a stale version if one is present.
 ///
 /// Refuses to register entries pointing at a path that is expected to

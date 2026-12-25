@@ -10,7 +10,7 @@
 //! the risk of corrupting a user's action list; Thunar is documented as
 //! unsupported instead.
 
-use super::{ContextMenu, ContextMenuInstallState, PasteVisibility};
+use super::{ContextMenu, ContextMenuInstallState, PasteVisibility, home_dir};
 use crate::log_info;
 use crate::platform::state::CURRENT_VERSION;
 use crate::util::shell::{
@@ -128,16 +128,6 @@ impl ContextMenu for LinuxMenu {
 
         Ok(PasteVisibility::Applied)
     }
-}
-
-/// Resolve the user's home directory via `dirs` (handles edge cases more
-/// robustly than reading `$HOME`, and matches how Windows resolves paths).
-fn home_dir() -> anyhow::Result<String> {
-    dirs::home_dir()
-        .map(|p| p.to_string_lossy().into_owned())
-        .ok_or_else(|| {
-            anyhow::anyhow!("Could not determine the home directory")
-        })
 }
 
 fn write_install_metadata(home: &str, exe_path: &str) -> anyhow::Result<()> {

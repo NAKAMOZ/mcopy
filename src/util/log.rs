@@ -115,9 +115,14 @@ fn prepare_log_file() -> Option<PathBuf> {
     std::fs::create_dir_all(&dir).ok()?;
     let path = dir.join("mcopy.log");
 
-    // Truncate rather than rotate: one bounded file, no stale siblings.
+    // Rotate to a single backup rather than discarding history: one bounded
+    // active file plus one previous generation (`mcopy.log.1`).
     if std::fs::metadata(&path).is_ok_and(|meta| meta.len() > MAX_LOG_BYTES) {
-        let _ = std::fs::remove_file(&path);
+        let backup = dir.join("mcopy.log.1");
+        let _ = std::fs::remove_file(&backup);
+        if std::fs::rename(&path, &backup).is_err() {
+            let _ = std::fs::remove_file(&path);
+        }
     }
 
     Some(path)
