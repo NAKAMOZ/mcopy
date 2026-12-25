@@ -44,7 +44,8 @@ pub use copy::{
     precreate_directories,
 };
 pub use util::path::{
-    calculate_concurrency, normalize_path, repair_shell_argument,
+    calculate_concurrency, decode_file_uri, normalize_path,
+    repair_shell_argument,
 };
 
 #[cfg(test)]

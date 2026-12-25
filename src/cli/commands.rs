@@ -7,9 +7,9 @@ use mcopy::ui;
 use mcopy::update;
 use mcopy::{
     CopyController, CopyItem, ProgressPhase, ProgressUpdate,
-    calculate_concurrency, collect_files, copy_files_with_progress, errln,
-    log_error, log_info, normalize_path, outln, precreate_directories,
-    repair_shell_argument,
+    calculate_concurrency, collect_files, copy_files_with_progress,
+    decode_file_uri, errln, log_error, log_info, normalize_path, outln,
+    precreate_directories, repair_shell_argument,
 };
 use std::path::{Path, PathBuf};
 use std::time::Instant;
@@ -101,10 +101,14 @@ pub fn run_status() -> anyhow::Result<()> {
 
 /// `mcopy paste <target>` — copy the clipboard paths into `target`, driving the
 /// GPUI progress window.
-pub async fn run_paste(target: PathBuf) -> anyhow::Result<()> {
-    // Undo Explorer's command-line quoting artifact before anything touches the
-    // path, then strip the Windows UNC prefix when present.
-    let target = normalize_path(repair_shell_argument(target));
+pub async fn run_paste(
+    target: PathBuf,
+    concurrency_override: Option<usize>,
+) -> anyhow::Result<()> {
+    // Decode file:// URIs (e.g. Nautilus's NAUTILUS_SCRIPT_CURRENT_URI), undo
+    // Explorer's command-line quoting artifact, then strip any Windows UNC
+    // verbatim prefix.
+    let target = normalize_path(repair_shell_argument(decode_file_uri(target)));
 
     // Take the single-flight lock and read the validated sources together, so
     // two quick right-click Pastes cannot both proceed. The guard is held for
@@ -124,7 +128,7 @@ pub async fn run_paste(target: PathBuf) -> anyhow::Result<()> {
     // Collect all filesystem items before opening the UI. Walk independent
     // source roots concurrently (bounded) so pasting many folders overlaps
     // their traversal.
-    let concurrency = calculate_concurrency(None);
+    let concurrency = calculate_concurrency(concurrency_override);
     let per_source: Vec<anyhow::Result<Vec<CopyItem>>> = stream::iter(&sources)
         .map(|src| collect_files(src, &target))
         .buffer_unordered(concurrency)
@@ -179,7 +183,6 @@ pub async fn run_paste(target: PathBuf) -> anyhow::Result<()> {
             });
 
             // Start copying.
-            let concurrency = calculate_concurrency(None);
             copy_files_with_progress(
                 all_files,
                 concurrency,

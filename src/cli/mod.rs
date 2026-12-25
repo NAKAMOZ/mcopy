@@ -16,7 +16,7 @@ pub struct Args {
     pub dst: Option<PathBuf>,
 
     /// Number of concurrent copy tasks
-    #[arg(long, short = 'j')]
+    #[arg(long, short = 'j', global = true)]
     pub concurrency: Option<usize>,
 
     /// Disable the terminal progress bars

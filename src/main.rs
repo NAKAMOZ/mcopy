@@ -48,7 +48,9 @@ async fn dispatch(args: Args) -> anyhow::Result<()> {
         },
         Some(Commands::Clear) => commands::run_clear(),
         Some(Commands::Status) => commands::run_status(),
-        Some(Commands::Paste { target }) => commands::run_paste(target).await,
+        Some(Commands::Paste { target }) => {
+            commands::run_paste(target, args.concurrency).await
+        },
         None => commands::dispatch_default(args).await,
     }
 }
