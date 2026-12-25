@@ -117,6 +117,7 @@ impl CopyProgress {
                     self.inner.active_files.fetch_add(1, Ordering::Relaxed);
                 }
             },
+            ProgressPhase::Chunk => {},
             ProgressPhase::Finished => {
                 saturating_dec(&self.inner.active_files);
                 self.inner.completed_files.fetch_add(1, Ordering::Relaxed);

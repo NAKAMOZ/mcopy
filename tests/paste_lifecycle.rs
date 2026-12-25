@@ -99,7 +99,7 @@ async fn paste(
                     kinds.lock().unwrap().push(kind);
                 }
             },
-            ProgressPhase::Started => {},
+            ProgressPhase::Chunk | ProgressPhase::Started => {},
         })
     };
 

@@ -410,6 +410,7 @@ async fn run_legacy(args: Args) -> anyhow::Result<()> {
                     current_clone
                         .set_message(format!("Copying: {}", update.file_name));
                 },
+                ProgressPhase::Chunk => {},
                 ProgressPhase::Finished => {
                     current_clone.set_message(format!(
                         "Completed: {}",

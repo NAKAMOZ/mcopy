@@ -11,11 +11,28 @@ pub use walk::{CopyItem, CopyItemKind, collect_files, precreate_directories};
 use crate::log_warn;
 
 use futures::{StreamExt, stream};
+use std::path::Path;
 use std::sync::{
     Arc,
     atomic::{AtomicUsize, Ordering},
 };
 use tokio::fs;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+/// Files at or above this size stream in chunks so Pause and Cancel respond
+/// mid-file and the UI receives live byte progress.
+const CHUNKED_COPY_THRESHOLD: u64 = 4 * 1024 * 1024;
+const COPY_BUFFER_SIZE: usize = 256 * 1024;
+/// Emit byte progress at most once per MiB per file so `Notify` does not wake
+/// the UI on every read syscall.
+const CHUNK_REPORT_INTERVAL: u64 = 1024 * 1024;
+
+enum ItemOutcome {
+    /// Bytes not yet reported via [`ProgressPhase::Chunk`].
+    Copied(u64),
+    Cancelled,
+    Failed(CopyErrorKind, String),
+}
 
 /// Copy filesystem items while emitting progress callbacks.
 pub async fn copy_files_with_progress(
@@ -63,8 +80,21 @@ pub async fn copy_files_with_progress(
                 });
             }
 
-            match copy_item(&item).await {
-                Ok(bytes) => {
+            let on_chunk = |delta: u64| {
+                if let Some(cb) = callback {
+                    cb(ProgressUpdate {
+                        phase: ProgressPhase::Chunk,
+                        processed_files: items_processed
+                            .load(Ordering::Relaxed),
+                        file_name: file_name.clone(),
+                        file_bytes: delta,
+                        error: None,
+                    });
+                }
+            };
+
+            match copy_item(&item, &control, &on_chunk).await {
+                ItemOutcome::Copied(bytes) => {
                     let processed =
                         items_processed.fetch_add(1, Ordering::Relaxed) + 1;
 
@@ -78,16 +108,12 @@ pub async fn copy_files_with_progress(
                         });
                     }
                 },
-                Err(e) => {
-                    // Classify before logging so the UI can name the cause; the
-                    // log keeps the full paths that the banner has no room for.
-                    let kind = CopyErrorKind::from_anyhow(&e);
+                ItemOutcome::Cancelled => {},
+                ItemOutcome::Failed(kind, message) => {
                     log_warn!(
-                        "copy failed ({:?}): {} -> {} | {}",
-                        kind,
+                        "copy failed ({kind:?}): {} -> {} | {message}",
                         item.src.display(),
                         item.dst.display(),
-                        e
                     );
 
                     let processed =
@@ -112,25 +138,160 @@ pub async fn copy_files_with_progress(
     Ok(())
 }
 
-async fn copy_item(item: &CopyItem) -> anyhow::Result<u64> {
+async fn copy_item(
+    item: &CopyItem,
+    control: &CopyController,
+    on_chunk: &dyn Fn(u64),
+) -> ItemOutcome {
     match &item.kind {
         CopyItemKind::File => {
-            // `fs::copy` returns the byte count, so no separate `metadata` stat
-            // is needed just to learn the size.
-            Ok(fs::copy(&item.src, &item.dst).await?)
+            if item.size >= CHUNKED_COPY_THRESHOLD {
+                copy_file_chunked(item, control, on_chunk).await
+            } else {
+                match fs::copy(&item.src, &item.dst).await {
+                    Ok(bytes) => {
+                        preserve_mtime(&item.src, &item.dst);
+                        ItemOutcome::Copied(bytes)
+                    },
+                    Err(e) => ItemOutcome::Failed(
+                        CopyErrorKind::classify(&e),
+                        e.to_string(),
+                    ),
+                }
+            }
         },
-        CopyItemKind::Directory => {
-            fs::create_dir_all(&item.dst).await?;
-            Ok(0)
+        CopyItemKind::Directory => match fs::create_dir_all(&item.dst).await {
+            Ok(()) => ItemOutcome::Copied(0),
+            Err(e) => {
+                ItemOutcome::Failed(CopyErrorKind::classify(&e), e.to_string())
+            },
         },
         CopyItemKind::Symlink {
             target,
             target_is_dir,
         } => {
-            remove_existing_file_or_symlink(&item.dst).await?;
-            create_symlink(target, &item.dst, *target_is_dir).await?;
-            Ok(0)
+            if let Err(e) = remove_existing_file_or_symlink(&item.dst).await {
+                return ItemOutcome::Failed(
+                    CopyErrorKind::from_anyhow(&e),
+                    e.to_string(),
+                );
+            }
+            match create_symlink(target, &item.dst, *target_is_dir).await {
+                Ok(()) => ItemOutcome::Copied(0),
+                Err(e) => ItemOutcome::Failed(
+                    CopyErrorKind::from_anyhow(&e),
+                    e.to_string(),
+                ),
+            }
         },
+        CopyItemKind::Unreadable {
+            error_kind,
+            message,
+        } => ItemOutcome::Failed(*error_kind, message.clone()),
+    }
+}
+
+async fn copy_file_chunked(
+    item: &CopyItem,
+    control: &CopyController,
+    on_chunk: &dyn Fn(u64),
+) -> ItemOutcome {
+    let mut src = match fs::File::open(&item.src).await {
+        Ok(file) => file,
+        Err(e) => {
+            return ItemOutcome::Failed(
+                CopyErrorKind::classify(&e),
+                e.to_string(),
+            );
+        },
+    };
+
+    let src_meta = src.metadata().await.ok();
+
+    let mut dst = match fs::File::create(&item.dst).await {
+        Ok(file) => file,
+        Err(e) => {
+            return ItemOutcome::Failed(
+                CopyErrorKind::classify(&e),
+                e.to_string(),
+            );
+        },
+    };
+
+    let mut buf = vec![0u8; COPY_BUFFER_SIZE];
+    let mut pending_report: u64 = 0;
+
+    loop {
+        if control.is_cancelled() || !control.wait_until_resumed().await {
+            drop(dst);
+            let _ = fs::remove_file(&item.dst).await;
+            return ItemOutcome::Cancelled;
+        }
+
+        let read = match src.read(&mut buf).await {
+            Ok(0) => break,
+            Ok(n) => n,
+            Err(e) => {
+                drop(dst);
+                let _ = fs::remove_file(&item.dst).await;
+                return ItemOutcome::Failed(
+                    CopyErrorKind::classify(&e),
+                    e.to_string(),
+                );
+            },
+        };
+
+        if let Err(e) = dst.write_all(&buf[..read]).await {
+            drop(dst);
+            let _ = fs::remove_file(&item.dst).await;
+            return ItemOutcome::Failed(
+                CopyErrorKind::classify(&e),
+                e.to_string(),
+            );
+        }
+
+        pending_report += read as u64;
+        if pending_report >= CHUNK_REPORT_INTERVAL {
+            on_chunk(pending_report);
+            pending_report = 0;
+        }
+    }
+
+    if let Err(e) = dst.flush().await {
+        drop(dst);
+        let _ = fs::remove_file(&item.dst).await;
+        return ItemOutcome::Failed(CopyErrorKind::classify(&e), e.to_string());
+    }
+
+    drop(dst);
+
+    if let Some(meta) = src_meta {
+        let _ = fs::set_permissions(&item.dst, meta.permissions()).await;
+        if let Ok(modified) = meta.modified() {
+            set_file_modified(&item.dst, modified);
+        }
+    }
+
+    // Return any leftover bytes not yet emitted via `on_chunk`.
+    ItemOutcome::Copied(pending_report)
+}
+
+fn preserve_mtime(src: &Path, dst: &Path) {
+    if let Ok(meta) = std::fs::metadata(src)
+        && let Ok(modified) = meta.modified()
+    {
+        set_file_modified(dst, modified);
+    }
+}
+
+fn set_file_modified(path: &Path, modified: std::time::SystemTime) {
+    #[cfg(unix)]
+    let opened = std::fs::File::open(path);
+    #[cfg(not(unix))]
+    let opened = std::fs::OpenOptions::new().write(true).open(path);
+
+    if let Ok(file) = opened {
+        let _ = file.set_modified(modified);
     }
 }
 
@@ -170,4 +331,96 @@ async fn create_symlink(
     }
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{Duration, UNIX_EPOCH};
+
+    #[tokio::test]
+    async fn copy_preserves_modification_time() {
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("src.txt");
+        let dst = dir.path().join("dst.txt");
+        std::fs::write(&src, b"timestamped").unwrap();
+
+        let past = UNIX_EPOCH + Duration::from_secs(1_600_000_000);
+        std::fs::File::options()
+            .write(true)
+            .open(&src)
+            .unwrap()
+            .set_modified(past)
+            .unwrap();
+
+        let item = CopyItem {
+            src: src.clone(),
+            dst: dst.clone(),
+            kind: CopyItemKind::File,
+            size: 11,
+        };
+        copy_files_with_progress(vec![item], 1, None, None)
+            .await
+            .unwrap();
+
+        let copied_mtime = std::fs::metadata(&dst).unwrap().modified().unwrap();
+        let delta = copied_mtime
+            .duration_since(past)
+            .or_else(|_| past.duration_since(copied_mtime))
+            .unwrap();
+        assert!(delta < Duration::from_secs(2));
+    }
+
+    #[tokio::test]
+    async fn copy_controller_pause_and_resume_gates_work() {
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("src.txt");
+        let dst = dir.path().join("dst.txt");
+        std::fs::write(&src, b"data").unwrap();
+
+        let controller = CopyController::new();
+        controller.pause();
+
+        let item = CopyItem {
+            src,
+            dst: dst.clone(),
+            kind: CopyItemKind::File,
+            size: 4,
+        };
+
+        let ctrl_clone = controller.clone();
+        let handle = tokio::spawn(async move {
+            copy_files_with_progress(vec![item], 1, None, Some(ctrl_clone))
+                .await
+        });
+
+        tokio::time::sleep(Duration::from_millis(40)).await;
+        assert!(!dst.exists(), "copy must not run while paused");
+
+        controller.resume();
+        handle.await.unwrap().unwrap();
+        assert!(dst.exists(), "copy must complete after resume");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn copy_reproduces_symlinks() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("target.txt");
+        let link = dir.path().join("link.txt");
+        let dst_dir = dir.path().join("out");
+        std::fs::write(&target, b"hello").unwrap();
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        std::fs::create_dir_all(&dst_dir).unwrap();
+
+        let items = collect_files(&link, &dst_dir).await.unwrap();
+        copy_files_with_progress(items, 1, None, None)
+            .await
+            .unwrap();
+
+        let copied_link = dst_dir.join("link.txt");
+        let meta = std::fs::symlink_metadata(&copied_link).unwrap();
+        assert!(meta.file_type().is_symlink());
+        assert_eq!(std::fs::read_link(&copied_link).unwrap(), target);
+    }
 }
