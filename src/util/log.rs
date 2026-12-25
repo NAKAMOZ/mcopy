@@ -167,6 +167,16 @@ pub fn log_path() -> Option<&'static PathBuf> {
     sink().path.as_ref()
 }
 
+/// Open the active log file in the user's default viewer.
+pub fn open_log_file() -> anyhow::Result<()> {
+    let path = log_path()
+        .ok_or_else(|| anyhow::anyhow!("Logging is disabled or unavailable"))?;
+    let text = path
+        .to_str()
+        .ok_or_else(|| anyhow::anyhow!("The log file path is not UTF-8"))?;
+    crate::util::open_with_system(text)
+}
+
 /// Log at [`Level::Debug`]. Arguments are only formatted if the level is active.
 #[macro_export]
 macro_rules! log_debug {

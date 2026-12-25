@@ -127,26 +127,50 @@ pub fn progress_bar(percent: f32, fill_color: u32, palette: &Palette) -> Div {
         )
 }
 
-pub fn file_name_row(file_display: String, palette: &Palette) -> Div {
-    div()
+pub fn file_name_row(
+    file_display: String,
+    stats_display: Option<String>,
+    palette: &Palette,
+) -> Div {
+    let mut row = div()
         .w_full()
-        .truncate()
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap_3()
         .text_sm()
-        .text_color(rgb(palette.muted_text))
-        .child(file_display)
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .text_color(rgb(palette.muted_text))
+                .child(file_display),
+        );
+
+    if let Some(stats) = stats_display {
+        row = row.child(
+            div()
+                .flex_none()
+                .text_xs()
+                .text_color(rgb(palette.soft_text))
+                .child(stats),
+        );
+    }
+
+    row
 }
 
 pub fn controls_row(
+    extra_button: Option<AnyElement>,
     cancel_button: impl IntoElement,
     primary_button: impl IntoElement,
 ) -> impl IntoElement {
-    div()
-        .w_full()
-        .flex()
-        .justify_end()
-        .gap_2()
-        .child(cancel_button)
-        .child(primary_button)
+    let mut row = div().w_full().flex().justify_end().gap_2();
+    if let Some(extra) = extra_button {
+        row = row.child(extra);
+    }
+    row.child(cancel_button).child(primary_button)
 }
 
 /// A single-line banner under the progress bar.

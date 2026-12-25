@@ -71,13 +71,17 @@ fn remove_machine_wide_entries() -> anyhow::Result<()> {
 
 /// `mcopy copy <paths…>` — write the selection into the clipboard.
 pub fn run_copy(paths: &[PathBuf], append: bool) -> anyhow::Result<()> {
-    if append {
-        clipboard::append_paths_to_clipboard(paths)?;
+    let result = if append {
+        clipboard::append_paths_to_clipboard(paths)
     } else {
-        clipboard::copy_paths_to_clipboard(paths)?;
+        clipboard::copy_paths_to_clipboard(paths)
+    };
+    if let Err(ref error) = result {
+        log_error!("copy failed: {error}");
+        errln!("{error}");
     }
-    // Stay quiet when invoked from the context menu.
-    Ok(())
+    // Stay quiet on success when invoked from the context menu.
+    result
 }
 
 /// `mcopy clear` — empty the clipboard payload.
@@ -125,50 +129,56 @@ pub async fn run_paste(
         return report_paste_error(&error.to_string());
     }
 
-    // Collect all filesystem items before opening the UI. Walk independent
-    // source roots concurrently (bounded) so pasting many folders overlaps
-    // their traversal.
-    let concurrency = calculate_concurrency(concurrency_override);
-    let per_source: Vec<anyhow::Result<Vec<CopyItem>>> = stream::iter(&sources)
-        .map(|src| collect_files(src, &target))
-        .buffer_unordered(concurrency)
-        .collect()
-        .await;
-
-    let mut all_files = Vec::new();
-    for files in per_source {
-        match files {
-            Ok(files) => all_files.extend(files),
-            Err(error) => {
-                log_error!("could not read a copied source: {error}");
-                return report_paste_error(&format!(
-                    "Could not read a copied item: {error}"
-                ));
-            },
-        }
-    }
-
-    if all_files.is_empty() {
-        return report_refusal(PasteRefusal::NothingToPaste);
-    }
-
-    log_info!(
-        "pasting {} item(s) from {} source(s) into {}",
-        all_files.len(),
-        sources.len(),
-        target.display()
-    );
-
-    // Build the shared progress state.
-    let progress = ui::CopyProgress::new(all_files.len());
+    // Open the progress window immediately in "Preparing" mode so large
+    // directory trees give instant visual feedback instead of appearing silent
+    // while scanning.
+    let progress = ui::CopyProgress::preparing();
     let controller = CopyController::new();
     let progress_clone = progress.clone();
     let controller_clone = controller.clone();
+    let concurrency = calculate_concurrency(concurrency_override);
 
     // GPUI must be constructed on the main thread on macOS. Keep the UI on the
-    // current thread and run the copy job on Tokio worker threads.
+    // current thread and run discovery + copying on Tokio worker threads.
     let copy_task = tokio::spawn(async move {
-        let result = async {
+        let result: anyhow::Result<()> = async {
+            let per_source: Vec<anyhow::Result<Vec<CopyItem>>> =
+                stream::iter(&sources)
+                    .map(|src| collect_files(src, &target))
+                    .buffer_unordered(concurrency)
+                    .collect()
+                    .await;
+
+            let mut all_files = Vec::new();
+            for files in per_source {
+                match files {
+                    Ok(files) => all_files.extend(files),
+                    Err(error) => {
+                        log_error!("could not read a copied source: {error}");
+                        anyhow::bail!("Could not read a copied item: {error}");
+                    },
+                }
+            }
+
+            if all_files.is_empty() {
+                anyhow::bail!("{}", PasteRefusal::NothingToPaste.message());
+            }
+
+            let total_bytes: u64 = all_files.iter().map(|item| item.size).sum();
+            progress_clone.set_totals(all_files.len(), total_bytes);
+
+            log_info!(
+                "pasting {} item(s) ({} bytes) from {} source(s) into {}",
+                all_files.len(),
+                total_bytes,
+                sources.len(),
+                target.display()
+            );
+
+            if controller_clone.is_cancelled() {
+                return Ok(());
+            }
+
             // Pre-create destination folders.
             precreate_directories(&all_files).await?;
 
@@ -195,10 +205,11 @@ pub async fn run_paste(
 
         if controller_clone.is_cancelled() {
             progress_clone.cancelled();
-        } else if result.is_ok() {
-            progress_clone.complete();
+        } else if let Err(ref error) = result {
+            log_error!("paste failed: {error}");
+            progress_clone.fail(error.to_string());
         } else {
-            progress_clone.cancelled();
+            progress_clone.complete();
         }
 
         result
@@ -211,13 +222,18 @@ pub async fn run_paste(
     // Consume the copy state only when the paste actually finished: a
     // cancelled or failed run keeps it so the user can simply try again.
     let snapshot_failures = progress.failed_count();
-    if outcome.is_ok() && !controller.is_cancelled() && snapshot_failures == 0 {
+    if outcome.is_ok()
+        && !controller.is_cancelled()
+        && snapshot_failures == 0
+        && !progress.is_failed()
+    {
         clipboard::finish_paste(session);
     } else {
         log_info!(
-            "keeping the copy state (cancelled={}, failures={})",
+            "keeping the copy state (cancelled={}, failures={}, fatal={})",
             controller.is_cancelled(),
-            snapshot_failures
+            snapshot_failures,
+            progress.is_failed()
         );
     }
 
@@ -445,4 +461,39 @@ async fn run_legacy(args: Args) -> anyhow::Result<()> {
     let elapsed = start.elapsed();
     outln!("\nTotal time: {:.2?}", elapsed);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn validate_destination_rejects_a_regular_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("not-a-dir");
+        std::fs::write(&file, b"x").unwrap();
+
+        let err = validate_destination(&file, &[]).unwrap_err();
+        assert!(err.to_string().contains("not a folder"));
+    }
+
+    #[test]
+    fn validate_destination_creates_missing_target_and_verifies_write() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("nested").join("dst");
+
+        validate_destination(&target, &[]).unwrap();
+        assert!(target.is_dir());
+    }
+
+    #[test]
+    fn validate_destination_rejects_pasting_folder_into_itself() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("source");
+        let inside = source.join("sub");
+        std::fs::create_dir_all(&inside).unwrap();
+
+        let err = validate_destination(&inside, &[source]).unwrap_err();
+        assert!(err.to_string().contains("into itself"));
+    }
 }

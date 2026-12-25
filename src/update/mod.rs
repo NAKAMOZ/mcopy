@@ -156,7 +156,7 @@ pub struct Outcome {
     pub should_exit: bool,
 }
 
-/// Stream a URL to disk.
+/// Stream a URL to disk, deleting any partial file if cancelled or failed.
 ///
 /// Streamed rather than buffered because these artifacts are ~9 MB and there is
 /// no reason to hold one in memory.
@@ -168,14 +168,32 @@ async fn download_to(
     use futures::StreamExt;
     use std::io::Write;
 
+    struct PartialDownload<'a> {
+        path: &'a std::path::Path,
+        committed: bool,
+    }
+
+    impl Drop for PartialDownload<'_> {
+        fn drop(&mut self) {
+            if !self.committed {
+                let _ = std::fs::remove_file(self.path);
+            }
+        }
+    }
+
     let response = client.get(url).send().await?.error_for_status()?;
     let mut stream = response.bytes_stream();
+    let mut guard = PartialDownload {
+        path: destination,
+        committed: false,
+    };
     let mut file = std::fs::File::create(destination)?;
 
     while let Some(chunk) = stream.next().await {
         file.write_all(&chunk?)?;
     }
     file.flush()?;
+    guard.committed = true;
 
     Ok(())
 }
