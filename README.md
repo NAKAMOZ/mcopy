@@ -148,8 +148,9 @@ mcopy is usable from a terminal as well as from the file manager.
 `install` and `uninstall` remain as aliases for `shell-install` and
 `shell-uninstall`.
 
-Terminal-copy options: `-j/--concurrency <n>` to override the worker count, and
-`--no-progress` to suppress the progress bars.
+Copy/paste options: `-j/--concurrency <n>` to override the worker count (for both
+`paste` and direct terminal copy), and `--no-progress` to suppress the terminal
+progress bars.
 
 ## How It Works
 
@@ -180,7 +181,7 @@ running is refused rather than allowed to race into the same folder.
 
 ### Concurrency
 
-Default is CPU cores × 4, clamped to between 4 and 128.
+Default is CPU cores × 2, clamped to between 4 and 32.
 
 ### Updates
 
@@ -488,5 +489,5 @@ The build is unsigned. Right-click the app and choose Open, or run
 - On Windows the binary is GUI-subsystem, so terminal output is best-effort. It
   is visible when run interactively, but capturing it into a variable from
   PowerShell is unreliable. Scripts should use exit codes.
-- Only x86-64 builds are published. Apple Silicon runs the macOS build under
-  Rosetta.
+- Windows and Linux releases publish `x86_64` builds only; macOS releases
+  publish universal (`arm64` + `x86_64`) binaries.

@@ -173,7 +173,20 @@ jobs:
             appstream desktop-file-utils
 
       - name: Build (release)
+        if: matrix.name != 'macos'
         run: cargo build --release --locked
+
+      - name: Build universal macOS binary
+        if: matrix.name == 'macos'
+        run: |
+          rustup target add aarch64-apple-darwin x86_64-apple-darwin
+          cargo build --release --locked --target aarch64-apple-darwin
+          cargo build --release --locked --target x86_64-apple-darwin
+          mkdir -p target/release
+          lipo -create \
+            target/aarch64-apple-darwin/release/mcopy \
+            target/x86_64-apple-darwin/release/mcopy \
+            -output target/release/mcopy-universal
 
       - name: Install Inno Setup
         if: matrix.name == 'windows'
@@ -187,7 +200,7 @@ jobs:
       - name: Package macOS pkg and dmg
         if: matrix.name == 'macos'
         run: |
-          ./scripts/bundle-macos.sh
+          ./scripts/bundle-macos.sh target/release/mcopy-universal
           ./scripts/package-macos.sh
 
       - name: Package Linux AppImage and tarball

@@ -47,7 +47,8 @@ try {
 
     # Locate the Inno Setup compiler. It is not on PATH by default even after
     # `choco install innosetup`, so check the standard install locations too.
-    $iscc = (Get-Command 'iscc.exe' -ErrorAction SilentlyContinue)?.Source
+    $isccCmd = Get-Command 'iscc.exe' -ErrorAction SilentlyContinue
+    $iscc = if ($isccCmd) { $isccCmd.Source } else { $null }
     if (-not $iscc) {
         $candidates = @(
             "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
