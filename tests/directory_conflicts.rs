@@ -1,6 +1,6 @@
 use mcopy::{
     ConflictAction, ConflictDecision, ConflictPolicy, ConflictResolver,
-    collect_files, copy_files_with_options,
+    CopyController, collect_files, copy_files_with_options,
 };
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -110,6 +110,36 @@ async fn fixed_policies_isolate_type_conflicts_in_both_directions() {
             check_conflict(source_is_dir, action, false).await;
         }
     }
+}
+
+#[tokio::test]
+async fn cancelling_a_nested_prompt_counts_the_prepared_parent() {
+    let root = tempfile::tempdir().unwrap();
+    let (src, dst) = setup(root.path(), true);
+    let items = collect_files(&src, dst.parent().unwrap()).await.unwrap();
+    let control = CopyController::new();
+    let (resolver, mut rx) = ConflictResolver::interactive();
+    let copy = copy_files_with_options(
+        items,
+        1,
+        None,
+        Some(control.clone()),
+        resolver,
+    );
+    let cancel = async {
+        let _request = rx.recv().await.expect("missing type conflict prompt");
+        control.cancel();
+    };
+    let summary = tokio::time::timeout(Duration::from_secs(10), async {
+        tokio::join!(copy, cancel).0.unwrap()
+    })
+    .await
+    .unwrap();
+    assert!(summary.was_cancelled);
+    assert_eq!((summary.copied, summary.cancelled), (1, 3));
+    assert_eq!((summary.failed, summary.skipped), (0, 0));
+    assert_eq!(fs::read(dst.join("nested")).unwrap(), b"file");
+    assert!(!dst.join("sibling.txt").exists());
 }
 
 #[tokio::test]

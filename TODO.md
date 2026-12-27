@@ -4,9 +4,9 @@
 
 | Alan | Güncel durum |
 | --- | --- |
-| Son tamamlanan iş | H01 · Çoklu seçimde kaynakların birbirini ezmesini engelle |
-| Üzerinde çalışılan görev | H02 ve H06 |
-| Sıradaki adım | **H02 ve H06** · Klasör hazırlığı sırasında iptal edilen öğelerin sayılarını doğrula. |
+| Son tamamlanan iş | H02 ve H06 · Hazırlıkta tamamlanan klasörleri iptal edilenlerden ayır |
+| Üzerinde çalışılan görev | H01–H08 son kontrolleri |
+| Sıradaki adım | Standart ve Microsoft Store yapılandırmalarını doğrula. |
 | Engel veya bekleyen karar | H05 · Gerçek bir test paylaşımında çift yönlü kopyalama bekleniyor. |
 
 Sürüm numaraları önerilen çalışma sırasını gösterir. Önce doğrulanan hataları ele al. Sonraki aşamalarda ölçümlere ve test sonuçlarına göre öncelikleri güncelle.
@@ -70,6 +70,7 @@ Sürüm numaraları önerilen çalışma sırasını gösterir. Önce doğrulana
   - [x] Kaynakta `project/nested/a.txt` ile `project/sibling.txt` oluştur. Hedefte `project/nested` adında normal bir dosya bulunsun. Ters tür çakışmasını da test et.
   - [x] `precreate_directories` öncesinde tür çakışmalarını belirle. `skip` yalnızca ilgili dalı atlasın. `rename` tüm alt ağacı yeni ada taşısın.
   - [x] `overwrite` ve `ask` için tür değişiminde uygulanacak davranışı belirle ve belgele. Açık karar olmadan mevcut klasörü veya dosyayı silme.
+  - [x] İç içe klasörlerde çakışma yanıtı beklenirken iptal et. Hazırlanan üst dizinin tamamlananlara, başlanmayan işlerin iptallere eklendiğini doğrula.
   - [x] **Kabul** — Çakışmayan `sibling.txt` kopyalanıyor. Her seçenek için hedef içeriği ve H02 sonuç sayıları kararlaştırılan davranışla eşleşiyor.
 
 - [x] **H07 · Orta · Salt okunur büyük dosyalarda değişiklik zamanını koru** · [Dosya yazma](src/copy/mod.rs)
@@ -241,6 +242,7 @@ Yeni kayıtları en üste ekle. Tarih veya commit, görev kimliği, doğrulama s
 
 | Tarih veya commit | Görev | Yapılan ve doğrulanan | Sonraki adım veya engel |
 | --- | --- | --- | --- |
+| 2026-12-27 | H02 ve H06 ek kontrol | Alt klasör çakışmasında iptal testi önce dört öğeyi de iptal saydı. Düzeltmeden sonra hazır üst klasör tamamlanan bir öğe, kalan üç öğe iptal olarak sayıldı. 179 kitaplık, çakışma ve yapıştırma testi geçti. | Windows standart ve Microsoft Store denetimleri. |
 | 2026-12-27 | H01 ek kontrol | İkinci kaynağın seçili klasöre veya dosyaya yazabildiği durum önce testte doğrulandı. Kaynak sırası değişse de artık işlem başlamıyor. 201 test geçti. | H02 ve H06 · Hazırlık sırasında iptal sayılarını doğrula. |
 | 2026-12-27 | H08 | Kilitli kaydı silme testi önce başarısız oldu. Silme ve okuma hataları artık bildiriliyor. Kilitliyken menü için seçim korunuyor, kilit kalkınca yeniden deneme ve boş depoyu temizleme başarılı. 200 test geçti. H05 ağ testi beklemede. | H01 · Birden çok kaynak seçildiğinde birinin diğerinin üzerine yazılmasını önle. |
 | 2026-12-27 | H07 | Yeni sınır testi önce tam 4 MiB dosyada başarısız oldu. Açık dosyada tarih izinlerden önce uygulanınca 7 motor testi geçti. Üstveri uyarıları günlüğe yazılıyor. | H08 · Silme ve tüketme hatalarını bildir, menü durumunu doğrula. |

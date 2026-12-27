@@ -116,6 +116,9 @@ pub async fn copy_files_with_options(
     let items_processed = Arc::new(AtomicUsize::new(0));
     let control = control.unwrap_or_default();
 
+    if control.is_cancelled() {
+        return Ok(CopySummary::cancelled(items.len()));
+    }
     let plan = directories::DirectoryPlan::prepare(
         &items,
         concurrency,
@@ -137,7 +140,13 @@ pub async fn copy_files_with_options(
         let conflict = conflict.clone();
 
         async move {
-            if !control.wait_until_resumed().await {
+            // Preparation already settled every directory and any blocked
+            // descendants. A later cancel only stops work still pending.
+            let pending = blocked.is_none()
+                && !matches!(item.kind, CopyItemKind::Directory);
+            if matches!(blocked, Some(ItemOutcome::Cancelled))
+                || (pending && !control.wait_until_resumed().await)
+            {
                 return None;
             }
 

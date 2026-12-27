@@ -14,6 +14,7 @@ use tokio::fs;
 enum Branch {
     Rename(PathBuf),
     Skip,
+    Cancelled,
     Failed(CopyErrorKind, String),
 }
 
@@ -44,9 +45,6 @@ impl DirectoryPlan {
         }
 
         for level in levels.into_values() {
-            if control.is_cancelled() {
-                break;
-            }
             let results: Vec<_> = stream::iter(level)
                 .map(|i| {
                     let item = &items[i];
@@ -57,8 +55,11 @@ impl DirectoryPlan {
                         .parent()
                         .is_some_and(|p| directories.contains(p));
                     async move {
-                        if blocked || !control.wait_until_resumed().await {
+                        if blocked {
                             return None;
+                        }
+                        if !control.wait_until_resumed().await {
+                            return Some((item.dst.clone(), Branch::Cancelled));
                         }
                         match prepare_one(
                             &item.src, &dst, control, resolver, items, is_root,
@@ -103,6 +104,7 @@ impl DirectoryPlan {
         for ancestor in dst.ancestors().skip(usize::from(!include_self)) {
             match self.branches.get(ancestor) {
                 Some(Branch::Skip) => return Some(ItemOutcome::Skipped),
+                Some(Branch::Cancelled) => return Some(ItemOutcome::Cancelled),
                 Some(Branch::Failed(kind, message)) => {
                     return Some(ItemOutcome::Failed(*kind, message.clone()));
                 },
@@ -145,11 +147,11 @@ async fn prepare_one(
         Err(error) => return Err(error),
     }
     let action = tokio::select! {
-        _ = control.cancelled() => return Ok(None),
+        _ = control.cancelled() => return Ok(Some(Branch::Cancelled)),
         choice = resolver.resolve_for(src, dst, true) => choice,
     };
     if !control.wait_until_resumed().await {
-        return Ok(None);
+        return Ok(Some(Branch::Cancelled));
     }
     match action {
         ConflictAction::Skip => Ok(Some(Branch::Skip)),
@@ -161,7 +163,7 @@ async fn prepare_one(
             // Keep a planned sibling named "name - Copy" independent too.
             for candidate in super::walk::copy_candidates(dst, true) {
                 if control.is_cancelled() {
-                    return Ok(None);
+                    return Ok(Some(Branch::Cancelled));
                 }
                 if items.iter().any(|item| item.dst == candidate) {
                     continue;
