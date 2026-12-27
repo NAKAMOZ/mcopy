@@ -191,7 +191,7 @@ pub fn resync_paste_visibility() {
     platform::sync_paste_visibility(store.has_payload());
 }
 
-/// Whether `target` sits inside any of `sources`.
+/// Whether a copy into `target` could overwrite a selected source.
 ///
 /// Pasting a folder into itself would otherwise walk the copy it is making.
 /// Comparison is on canonicalized paths so `..` segments and symlinks cannot be
@@ -225,27 +225,35 @@ pub fn try_target_is_inside_sources(
             Err(error) => return Err(error),
         }
     };
+    let mut selected = Vec::with_capacity(sources.len());
+    let mut outputs = std::collections::HashSet::new();
     for source in sources {
-        // Direct copies reproduce a symlink itself, including a dangling one.
-        if !source.symlink_metadata()?.is_dir() {
+        // A single file or symlink is copied as a leaf, never traversed.
+        let directory = source.symlink_metadata()?.is_dir();
+        if !directory && sources.len() == 1 {
             continue;
         }
         let canonical = source.canonicalize()?;
-        if resolved.starts_with(&canonical) {
+        if directory && resolved.starts_with(&canonical) {
             return Ok(true);
         }
-        // An existing output folder can itself contain the source, e.g.
-        // copying tree/tree into ".". An exact match gets a - Copy sibling.
-        if let Some(name) = source.file_name() {
-            let output = target.join(name);
-            if let Ok(root) = output.canonicalize() {
-                if root != canonical && canonical.starts_with(root) {
-                    return Ok(true);
-                }
+        // An exact match gets a new "- Copy" sibling in collect_files.
+        let output = match source.file_name() {
+            Some(name) => target.join(name),
+            None => target.to_path_buf(),
+        };
+        if let Ok(root) = output.canonicalize() {
+            if root != canonical {
+                outputs.insert(root);
             }
         }
+        selected.push(canonical);
     }
-    Ok(false)
+    // A different source may write over a selected file or one of its
+    // ancestors. Compare all outputs independently of selection order.
+    Ok(selected
+        .iter()
+        .any(|source| source.ancestors().any(|path| outputs.contains(path))))
 }
 
 #[cfg(test)]
@@ -302,6 +310,37 @@ mod tests {
             &source,
             std::slice::from_ref(&source)
         ));
+    }
+
+    #[test]
+    fn output_must_not_overlap_any_other_selected_source() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("out");
+        let existing = target.join("tree");
+        let incoming = dir.path().join("other/tree");
+        for folder in [&existing, &incoming] {
+            std::fs::create_dir_all(folder).unwrap();
+            std::fs::write(folder.join("a.txt"), b"contents").unwrap();
+        }
+        // A same-parent copy by itself is safe and gets a new name.
+        assert!(
+            !try_target_is_inside_sources(
+                &target,
+                std::slice::from_ref(&existing)
+            )
+            .unwrap()
+        );
+        for other in [existing.clone(), existing.join("a.txt")] {
+            let mut selection = [incoming.clone(), other];
+            assert!(try_target_is_inside_sources(&target, &selection).unwrap());
+            selection.reverse();
+            assert!(try_target_is_inside_sources(&target, &selection).unwrap());
+        }
+
+        let local_file = target.join("a.txt");
+        std::fs::write(&local_file, b"original").unwrap();
+        let selection = [incoming.join("a.txt"), local_file];
+        assert!(try_target_is_inside_sources(&target, &selection).unwrap());
     }
 
     #[test]

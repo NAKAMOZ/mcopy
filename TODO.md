@@ -4,9 +4,9 @@
 
 | Alan | Güncel durum |
 | --- | --- |
-| Son tamamlanan iş | H08 · Silinemeyen pano kaydını temizlenmiş gösterme |
-| Üzerinde çalışılan görev | H01 |
-| Sıradaki adım | **H01** · Birden çok kaynak seçildiğinde birinin diğerinin üzerine yazılmasını önle. |
+| Son tamamlanan iş | H01 · Çoklu seçimde kaynakların birbirini ezmesini engelle |
+| Üzerinde çalışılan görev | H02 ve H06 |
+| Sıradaki adım | **H02 ve H06** · Klasör hazırlığı sırasında iptal edilen öğelerin sayılarını doğrula. |
 | Engel veya bekleyen karar | H05 · Gerçek bir test paylaşımında çift yönlü kopyalama bekleniyor. |
 
 Sürüm numaraları önerilen çalışma sırasını gösterir. Önce doğrulanan hataları ele al. Sonraki aşamalarda ölçümlere ve test sonuçlarına göre öncelikleri güncelle.
@@ -36,6 +36,7 @@ Sürüm numaraları önerilen çalışma sırasını gösterir. Önce doğrulana
   - [x] Geçici dizinde `tree/a` içine `top`, `tree/sub/tree/a` içine `original_nested` yaz. `mcopy tree tree/sub -j 1 --no-progress` çalıştığında ikinci içeriğin değiştiğini gösteren bir regresyon testi ekle.
   - [x] `run_legacy` ve `run_paste` için ortak hedef doğrulaması kullan. Denetimi klasör oluşturmadan, yazma iznini sınamadan ve kopya planını çıkarmadan önce çalıştır.
   - [x] Eksik hedefleri en yakın mevcut üst dizinden çöz. `..` ve sembolik bağlantı üzerinden kaynak ağacına dönen yolları da denetle. Çoklu seçimde her kaynağı kontrol et.
+  - [x] Bir kaynağın çıktı yolunun başka bir seçili dosyayı veya dizini kapsadığı durumları seçim sırasından bağımsız olarak reddet.
   - [x] **Kabul** — Kaynağın kendisi ve mevcut veya eksik alt dizinleri hedef olduğunda işlem reddediliyor. İki özgün içerik de değişmiyor, yeni dizin oluşmuyor. Kaynağı üst dizinine yapıştırmak hâlâ `- Copy` adlı kopya oluşturuyor.
 
 - [x] **H02 · Yüksek · Eksik kopyanın başarı bildirmesini önle** · [Motor](src/copy/mod.rs) · [Komutlar](src/cli/commands.rs) · [Pencere](src/ui/progress/mod.rs) · [İşlem testleri](tests/paste_lifecycle.rs)
@@ -240,6 +241,7 @@ Yeni kayıtları en üste ekle. Tarih veya commit, görev kimliği, doğrulama s
 
 | Tarih veya commit | Görev | Yapılan ve doğrulanan | Sonraki adım veya engel |
 | --- | --- | --- | --- |
+| 2026-12-27 | H01 ek kontrol | İkinci kaynağın seçili klasöre veya dosyaya yazabildiği durum önce testte doğrulandı. Kaynak sırası değişse de artık işlem başlamıyor. 201 test geçti. | H02 ve H06 · Hazırlık sırasında iptal sayılarını doğrula. |
 | 2026-12-27 | H08 | Kilitli kaydı silme testi önce başarısız oldu. Silme ve okuma hataları artık bildiriliyor. Kilitliyken menü için seçim korunuyor, kilit kalkınca yeniden deneme ve boş depoyu temizleme başarılı. 200 test geçti. H05 ağ testi beklemede. | H01 · Birden çok kaynak seçildiğinde birinin diğerinin üzerine yazılmasını önle. |
 | 2026-12-27 | H07 | Yeni sınır testi önce tam 4 MiB dosyada başarısız oldu. Açık dosyada tarih izinlerden önce uygulanınca 7 motor testi geçti. Üstveri uyarıları günlüğe yazılıyor. | H08 · Silme ve tüketme hatalarını bildir, menü durumunu doğrula. |
 | 2026-12-27 | H06 | 176 test geçti. İki ek uç durum eklendikten sonra 10 CLI ve çakışma testi de geçti. Her iki yönde dosya ve klasör çakışmalarında atlama, yeni ad ve güvenli ret doğrulandı. H01 için nokta ve üst dizin örtüşmesi de sınandı. H05’in gerçek paylaşım testi kullanıcı isteğiyle ertelendi. | H07 · Salt okunur dosyalarda üstveri sırasını düzelt. |

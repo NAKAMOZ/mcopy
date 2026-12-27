@@ -279,7 +279,7 @@ fn validate_destination(
 ) -> anyhow::Result<()> {
     if clipboard::try_target_is_inside_sources(target, sources)? {
         anyhow::bail!(
-            "Cannot paste a folder into itself: {}",
+            "The destination overlaps a selected source. Choose another folder instead of {}.",
             target.display()
         );
     }
@@ -572,12 +572,11 @@ mod tests {
         std::fs::create_dir_all(&inside).unwrap();
 
         let err = validate_destination(&inside, &[source]).unwrap_err();
-        assert!(err.to_string().contains("into itself"));
+        assert!(err.to_string().contains("overlaps a selected source"));
     }
 
     #[test]
-    fn validate_destination_rejects_missing_child_of_any_source_before_creation()
-     {
+    fn reject_missing_child_of_any_source_before_creation() {
         let dir = tempfile::tempdir().unwrap();
         let source = dir.path().join("tree");
         std::fs::create_dir(&source).unwrap();
@@ -586,7 +585,7 @@ mod tests {
         std::fs::create_dir(&sibling).unwrap();
         let err = validate_destination(&target, &[sibling, source.clone()])
             .unwrap_err();
-        assert!(err.to_string().contains("into itself"));
+        assert!(err.to_string().contains("overlaps a selected source"));
         assert!(!source.join("absent").exists());
     }
 
