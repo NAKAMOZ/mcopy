@@ -7,7 +7,7 @@
 # AppImage is used instead of a .deb so the same artifact runs on Debian,
 # Fedora, Arch and everything else without a package manager involved. The
 # AppImage is built with appimagetool, downloaded on demand if it is not
-# already on PATH — it needs no other build dependencies.
+# already on PATH. Install librsvg2-bin for rsvg-convert.
 #
 # Usage: scripts/package-linux.sh [path/to/mcopy-binary]
 set -euo pipefail
@@ -80,7 +80,14 @@ stage_tree "$APPDIR" "/usr"
 # appimagetool requires the desktop entry and an icon at the AppDir root (not
 # just under usr/share), named so the Icon= key in the desktop file resolves.
 install -Dm644 "$DESKTOP" "$APPDIR/${APP_ID}.desktop"
-install -Dm644 "$ICON"    "$APPDIR/${APP_ID}.svg"
+# File managers need a raster .DirIcon. Keep the scalable icon in hicolor.
+rsvg-convert --keep-aspect-ratio --width 256 --height 256 \
+  --page-width 256 --page-height 256 --left 43 \
+  "$ICON" -o "$APPDIR/${APP_ID}.png"
+# appimagetool looks for the older AppStream suffix. Use only one component
+# in the image and keep the standard .metainfo.xml name in the tarball.
+mv "$APPDIR/usr/share/metainfo/${APP_ID}.metainfo.xml" \
+   "$APPDIR/usr/share/metainfo/${APP_ID}.appdata.xml"
 
 cat > "$APPDIR/AppRun" <<'APPRUN'
 #!/bin/sh

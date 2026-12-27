@@ -51,7 +51,7 @@ jobs:
             libx11-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev \
             libwayland-dev libfontconfig1-dev libfreetype6-dev \
             libvulkan-dev libssl-dev pkg-config \
-            appstream desktop-file-utils
+            appstream desktop-file-utils librsvg2-bin
 
       - name: Check formatting
         run: cargo fmt --all --check
@@ -118,7 +118,7 @@ jobs:
             libx11-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev \
             libwayland-dev libfontconfig1-dev libfreetype6-dev \
             libvulkan-dev libssl-dev pkg-config \
-            appstream desktop-file-utils
+            appstream desktop-file-utils librsvg2-bin
 
       - name: Build (release)
         run: cargo build --release --locked
@@ -152,9 +152,10 @@ jobs:
           extract_dir="$(mktemp -d)"
           (cd "$extract_dir" && "$appimage" --appimage-extract >/dev/null)
           test -f "$extract_dir/squashfs-root/io.github.nakamoz.mcopy.desktop"
-          test -f "$extract_dir/squashfs-root/io.github.nakamoz.mcopy.svg"
+          test -f "$extract_dir/squashfs-root/io.github.nakamoz.mcopy.png"
+          test "$(file -Lb --mime-type "$extract_dir/squashfs-root/.DirIcon")" = image/png
           appstreamcli validate --no-net \
-            "$extract_dir/squashfs-root/usr/share/metainfo/io.github.nakamoz.mcopy.metainfo.xml"
+            "$extract_dir/squashfs-root/usr/share/metainfo/io.github.nakamoz.mcopy.appdata.xml"
           desktop-file-validate \
             "$extract_dir/squashfs-root/io.github.nakamoz.mcopy.desktop"
           rm -rf "$extract_dir"

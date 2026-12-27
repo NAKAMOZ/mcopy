@@ -111,7 +111,7 @@ jobs:
             libx11-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev \
             libwayland-dev libfontconfig1-dev libfreetype6-dev \
             libvulkan-dev libssl-dev pkg-config \
-            appstream desktop-file-utils
+            appstream desktop-file-utils librsvg2-bin
 
       - name: Check formatting
         run: cargo fmt --all --check
@@ -176,7 +176,7 @@ jobs:
             libx11-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev \
             libwayland-dev libfontconfig1-dev libfreetype6-dev \
             libvulkan-dev libssl-dev pkg-config \
-            appstream desktop-file-utils
+            appstream desktop-file-utils librsvg2-bin
 
       - name: Package Microsoft Store MSIX
         if: matrix.name == 'windows'

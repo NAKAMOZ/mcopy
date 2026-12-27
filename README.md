@@ -402,7 +402,7 @@ covers local Inno Setup builds and optional standalone releases.
 
 ```bash
 ./scripts/package-macos.sh           # macOS only; uses built-in tools
-./scripts/package-linux.sh           # needs appimagetool (auto-downloaded if missing)
+./scripts/package-linux.sh           # needs rsvg-convert (librsvg2-bin), fetches appimagetool
 ```
 
 The package version in `Cargo.toml` is the source for the Windows version
