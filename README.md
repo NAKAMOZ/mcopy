@@ -186,7 +186,7 @@ mcopy photos backup --on-conflict skip --no-progress
 
 ## How It Works
 
-1. **Copy** canonicalizes the selection and records it as a copy session.
+1. **Copy** records absolute paths for the selected entries.
 2. The Paste entries in the file manager become visible.
 3. **Paste** validates the destination, then expands the selection into a flat
    copy plan.
@@ -194,13 +194,28 @@ mcopy photos backup --on-conflict skip --no-progress
 5. The queue copies independent files concurrently.
 6. On success only the pasted items are removed from the selection.
 
+### Symbolic links
+
+Direct terminal copies, `mcopy copy` and the file manager commands preserve
+symbolic links. This applies both to selected links and links inside folders.
+mcopy resolves the parent path to locate an entry, then recreates the link
+with its stored target. It never descends into a directory link while scanning.
+A broken link stays a link. A relative target is interpreted from the link's
+new location and may point somewhere different after copying.
+
+Destination folders are resolved before copying, so a link back into a
+selected source tree cannot bypass the overlap check. On Windows, creating
+a symbolic link requires Developer Mode or the appropriate permission.
+If creation fails, mcopy reports the error and leaves the target untouched.
+
 ### Copy state
 
 The copy session is a single record in a private per-user directory, written
 atomically. It is the source of truth; the system clipboard is written too, but
 only for interoperability. That split matters on Linux, where the X11/Wayland
 selection belongs to a live process and would vanish the moment the short-lived
-`copy` command exits.
+`copy` command exits. Completing a paste or running `mcopy clear` leaves
+any newer system clipboard content alone.
 
 When a session is read, confirmed deletions are removed. A permission error or
 disconnected share keeps the selection available. Check `mcopy status` for

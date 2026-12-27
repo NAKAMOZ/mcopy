@@ -478,7 +478,10 @@ async fn run_legacy(args: Args) -> anyhow::Result<()> {
 
     // "." and ".." refer to named folders too. Only volume roots should
     // cause the source's contents to go directly into the target.
-    if src.file_name().is_none() {
+    if let (Some(parent), Some(name)) = (src.parent(), src.file_name()) {
+        // A trailing separator must not make lstat follow a directory link.
+        src = parent.join(name);
+    } else {
         src = src.canonicalize()?;
     }
 

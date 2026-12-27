@@ -1,5 +1,6 @@
 use crate::calculate_concurrency;
 use crate::copy::{CopyController, CopyErrorKind};
+use crate::util::path::canonical_entry;
 use futures::{StreamExt, stream};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -147,10 +148,7 @@ pub async fn collect_files_with_control(
         if control.is_cancelled() {
             return Ok(Vec::new());
         }
-        let target_is_dir = fs::metadata(src_root)
-            .await
-            .map(|metadata| metadata.is_dir())
-            .unwrap_or(false);
+        let target_is_dir = directory_link(metadata.file_type());
 
         return Ok(vec![CopyItem::symlink(
             src_root.to_path_buf(),
@@ -214,9 +212,22 @@ pub async fn collect_files_with_control(
     Ok(result)
 }
 
+// Windows encodes the link type on the entry itself, including broken
+// directory links. Unix uses one symlink operation for both kinds.
+#[cfg(windows)]
+fn directory_link(kind: std::fs::FileType) -> bool {
+    use std::os::windows::fs::FileTypeExt;
+    kind.is_symlink_dir()
+}
+
+#[cfg(unix)]
+fn directory_link(_: std::fs::FileType) -> bool {
+    false
+}
+
 fn is_same_existing_path(src: &Path, dst: &Path) -> bool {
     let (Ok(canon_src), Ok(canon_dst)) =
-        (src.canonicalize(), dst.canonicalize())
+        (canonical_entry(src), canonical_entry(dst))
     else {
         return false;
     };
@@ -356,10 +367,7 @@ async fn read_dir_contents(
                     continue;
                 },
             };
-            let target_is_dir = fs::metadata(&entry_path)
-                .await
-                .map(|metadata| metadata.is_dir())
-                .unwrap_or(false);
+            let target_is_dir = directory_link(file_type);
 
             items.push(CopyItem::symlink(
                 entry_path,

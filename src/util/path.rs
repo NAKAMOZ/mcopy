@@ -1,4 +1,22 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+
+/// Resolve aliases in the parent path, keeping a final symlink as an entry
+/// even when it points to a missing file or back into the tree.
+pub(crate) fn canonical_entry(path: &Path) -> std::io::Result<PathBuf> {
+    if let (Some(parent), Some(name)) = (path.parent(), path.file_name()) {
+        // Strip a trailing separator before lstat (important on Unix).
+        let entry = parent.join(name);
+        if entry.symlink_metadata()?.is_symlink() {
+            let parent = if parent.as_os_str().is_empty() {
+                Path::new(".")
+            } else {
+                parent
+            };
+            return Ok(parent.canonicalize()?.join(name));
+        }
+    }
+    path.canonicalize()
+}
 
 /// Resolve the optimal concurrency.
 ///

@@ -176,3 +176,56 @@ fn direct_copy_preserves_sources_when_output_would_be_an_ancestor() {
         b"inner"
     );
 }
+
+#[test]
+fn terminal_copy_preserves_links_and_rejects_targets_back_into_the_tree() {
+    #[cfg(unix)]
+    use std::os::unix::fs::{symlink as symlink_dir, symlink as symlink_file};
+    #[cfg(windows)]
+    use std::os::windows::fs::{symlink_dir, symlink_file};
+
+    let root = tempfile::tempdir().unwrap();
+    let source = root.path().join("tree");
+    let out = root.path().join("out");
+    fs::create_dir_all(source.join("folder")).unwrap();
+    fs::write(source.join("original"), b"safe").unwrap();
+    let link = symlink_file("original", source.join("alias"));
+    #[cfg(windows)]
+    if link.as_ref().is_err_and(|e| e.raw_os_error() == Some(1314)) {
+        eprintln!(
+            "Creating symlinks requires Developer Mode or a symlink privilege"
+        );
+        return;
+    }
+    link.unwrap();
+    symlink_file("missing", source.join("broken")).unwrap();
+    symlink_dir("folder", source.join("dir-link")).unwrap();
+    symlink_dir(".", source.join("back")).unwrap();
+    let copy = |src: &std::path::Path, dst: &std::path::Path| {
+        Command::new(env!("CARGO_BIN_EXE_mcopy"))
+            .arg(src)
+            .arg(dst)
+            .arg("--no-progress")
+            .output()
+            .unwrap()
+    };
+    let rejected = copy(&source, &source.join("back/new"));
+    assert!(!rejected.status.success());
+    assert!(!source.join("new").exists());
+    for name in ["alias", "broken", "dir-link", "back"] {
+        let src = source.join(name);
+        let result = copy(&src, &out);
+        assert!(result.status.success(), "{result:?}");
+        assert_eq!(
+            fs::read_link(out.join(name)).unwrap(),
+            fs::read_link(src).unwrap()
+        );
+    }
+    let result = copy(&source.join("broken"), &source);
+    assert!(result.status.success(), "{result:?}");
+    assert_eq!(
+        fs::read_link(source.join("broken - Copy")).unwrap(),
+        std::path::Path::new("missing")
+    );
+    assert_eq!(fs::read(source.join("original")).unwrap(), b"safe");
+}

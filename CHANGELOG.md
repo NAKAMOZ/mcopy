@@ -6,6 +6,12 @@ All notable user-facing changes to this project are documented in this file.
 
 ### Fixed
 
+- Leave newer system clipboard text intact when finishing or clearing a paste.
+- Keep temporarily inaccessible selections available for retry and report
+  which sources are unavailable in `mcopy status`.
+- Stop scheduling new scans and directory preparation when a paste is cancelled.
+- Preserve symbolic links consistently in terminal and file manager copies,
+  including relative targets and broken directory links.
 - Reject destinations inside a source folder before creating them. Protect
   selected files and folders from other items in the same paste.
 - Report incomplete transfers, refusals and cancellations with a nonzero exit

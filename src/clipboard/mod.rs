@@ -6,11 +6,13 @@
 //! vanishes the moment the short-lived `mcopy copy` process exits. Only the
 //! store makes copy-then-paste work across processes on every platform.
 
+#[cfg(test)]
+mod link_tests;
 mod state;
 
 use crate::platform;
 use crate::util::path::{
-    decode_file_uri, normalize_path, repair_shell_argument,
+    canonical_entry, decode_file_uri, normalize_path, repair_shell_argument,
 };
 use crate::{log_debug, log_warn};
 use arboard::Clipboard;
@@ -106,7 +108,7 @@ fn resolve_paths(paths: &[PathBuf]) -> Vec<PathBuf> {
         // means a future registry change cannot silently reintroduce it.
         .map(decode_file_uri)
         .map(repair_shell_argument)
-        .filter_map(|path| match path.canonicalize() {
+        .filter_map(|path| match canonical_entry(&path) {
             Ok(resolved) => Some(resolved),
             Err(error) => {
                 log_warn!("skipping {}: {error}", path.display());
@@ -285,7 +287,7 @@ fn check_overlap(
         if !directory && sources.len() == 1 {
             continue;
         }
-        let canonical = source.canonicalize()?;
+        let canonical = canonical_entry(source)?;
         if directory && resolved.starts_with(&canonical) {
             return Ok(true);
         }
@@ -294,7 +296,7 @@ fn check_overlap(
             Some(name) => target.join(name),
             None => target.to_path_buf(),
         };
-        if let Ok(root) = output.canonicalize() {
+        if let Ok(root) = canonical_entry(&output) {
             if root != canonical {
                 outputs.insert(root);
             }

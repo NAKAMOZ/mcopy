@@ -4,9 +4,9 @@
 
 | Alan | Güncel durum |
 | --- | --- |
-| Son tamamlanan iş | R03 · Hazırlık aşamasında iptale yanıt ver |
-| Üzerinde çalışılan görev | R04 |
-| Sıradaki adım | **R04** · Doğrudan ve klasör içinde seçilen sembolik bağlantıları karşılaştır. |
+| Son tamamlanan iş | R04 · Sembolik bağlantıların kopyalanma kuralını netleştir |
+| Üzerinde çalışılan görev | Yok |
+| Sıradaki adım | **R05** · Linux ve macOS menü testlerini gerçek kullanıcı profilinden ayır. |
 | Engel veya bekleyen karar | H05 · Gerçek ağ paylaşımında çift yönlü kopyalama testi kullanıcı isteğiyle beklemede. |
 
 Sürüm numaraları önerilen çalışma sırasını gösterir. Önce doğrulanan hataları ele al. Sonraki aşamalarda ölçümlere ve test sonuçlarına göre öncelikleri güncelle.
@@ -105,10 +105,10 @@ Bu bölümdeki maddeler kod incelemesinden geliyor. Önce ilgili ortamda davran�
   - [x] Klasör ve girdi döngülerine iptal denetimi ekle. Yeni işler başlatmayı durdur ve çalışan dosya sistemi çağrılarını güvenle sonuçlandır.
   - [x] **Kabul** — İptal sonrasında yeni dal taranmıyor, dosya kopyalama başlamıyor, pencere iptali bildiriyor ve seçim korunuyor. Önceki ve yeni süreleri kaydet.
 
-- [ ] **R04 · Sembolik bağlantıların kopyalanma kuralını netleştir** · [Seçim](src/clipboard/mod.rs) · [Tarama](src/copy/walk.rs)
-  - [ ] Doğrudan seçilmiş bağlantı ile klasör içindeki bağlantının davranışını karşılaştır. Dosya, dizin, göreli hedef ve kopuk bağlantıyı kapsa.
-  - [ ] Bağlantının hangi durumda korunacağını veya hedefinin izleneceğini belirle. CLI ve sağ tık davranışını [README](README.md) içinde açıkla.
-  - [ ] **Kabul** — İki giriş noktasında da belgelenen sonuç elde ediliyor. Döngüsel bağlantı taramayı kilitlemiyor ve H01 koruması sürüyor.
+- [x] **R04 · Sembolik bağlantıların kopyalanma kuralını netleştir** · [Seçim](src/clipboard/mod.rs) · [Tarama](src/copy/walk.rs)
+  - [x] Doğrudan seçilmiş bağlantı ile klasör içindeki bağlantının davranışını karşılaştır. Dosya, dizin, göreli hedef ve kopuk bağlantıyı kapsa.
+  - [x] Bağlantının hangi durumda korunacağını veya hedefinin izleneceğini belirle. CLI ve sağ tık davranışını [README](README.md) içinde açıkla.
+  - [x] **Kabul** — İki giriş noktasında da belgelenen sonuç elde ediliyor. Döngüsel bağlantı taramayı kilitlemiyor ve H01 koruması sürüyor.
 
 ### Platformlar ve bakım
 
@@ -243,9 +243,10 @@ Yeni kayıtları en üste ekle. Tarih veya commit, görev kimliği, doğrulama s
 
 | Tarih veya commit | Görev | Yapılan ve doğrulanan | Sonraki adım veya engel |
 | --- | --- | --- | --- |
-| 2026-12-27 | R03 | 128 alt dizin ve 1.024 dosya ile ilk bekleme anında iptal istendi. Üç yerel denemenin ortanca süresi taramada 23,30 ms’den 0,39 ms’ye, dizin hazırlığında 10,26 ms’den 0,92 ms’ye indi. Tarama artık 1.153 öğe yerine sıfır öğe döndürüyor. Pencere durumu ve seçim doğrulandı. 210 test ve Clippy geçti. | R04 · Doğrudan ve klasör içinde seçilen sembolik bağlantıları karşılaştır. |
-| 2026-12-27 | R02 | 207 test geçti. Silinen öğe kalıcı olarak ayıklandı. Erişim reddi ve kopmuş ağ paylaşımı hata kodlarıyla taklit edildi. Aynı seçim erişim geri gelince kullanılabildi. Erişilebilir öğeler kopyalandı. | R03 · Geniş bir ağaçta tarama ve dizin hazırlığı iptal sürelerini ölç. |
-| 2026-12-27 | R01 | 5 MiB aktarımın ilk parçasında ikinci seçim eklendi ve başka uygulamanın metin kopyalaması taklit edildi. Yapıştırma ve temizleme metni değiştirmedi. İkinci seçim yapıştırma sonrası kaldı. Yalıtılmış pano ile 174 test geçti. | R02 · Silinen ve geçici olarak erişilemeyen kaynakları ayır. |
+| 2026-12-27 | R04 | Windows’ta ilk denemede altı bağlantıdan dördü seçilebildi. Düzeltmeden sonra altısı da bağlantı olarak korundu. Gerçek CLI ve yalıtılmış sağ tık seçim akışıyla göreli, mutlak, kopuk ve döngüsel bağlantılar sınandı. Biçim ve iki Clippy denetimi geçti. Standart yapıda 212, Store özelliğiyle 180 test geçti. İkisinde de yalnızca H05 atlandı. | R05 · Linux ve macOS menü testlerini gerçek kullanıcı profilinden ayır. |
+| `6759e9e` | R03 | 128 alt dizin ve 1.024 dosya ile ilk bekleme anında iptal istendi. Üç yerel denemenin ortanca süresi taramada 23,30 ms’den 0,39 ms’ye, dizin hazırlığında 10,26 ms’den 0,92 ms’ye indi. Tarama artık 1.153 öğe yerine sıfır öğe döndürüyor. Pencere durumu ve seçim doğrulandı. 210 test ve Clippy geçti. | R04 · Doğrudan ve klasör içinde seçilen sembolik bağlantıları karşılaştır. |
+| `ce08d37` | R02 | 207 test geçti. Silinen öğe kalıcı olarak ayıklandı. Erişim reddi ve kopmuş ağ paylaşımı hata kodlarıyla taklit edildi. Aynı seçim erişim geri gelince kullanılabildi. Erişilebilir öğeler kopyalandı. | R03 · Geniş bir ağaçta tarama ve dizin hazırlığı iptal sürelerini ölç. |
+| `f5f6cf6` | R01 | 5 MiB aktarımın ilk parçasında ikinci seçim eklendi ve başka uygulamanın metin kopyalaması taklit edildi. Yapıştırma ve temizleme metni değiştirmedi. İkinci seçim yapıştırma sonrası kaldı. Yalıtılmış pano ile 174 test geçti. | R02 · Silinen ve geçici olarak erişilemeyen kaynakları ayır. |
 | 2026-12-27 | H01–H08 son kontrolleri | Windows x64 üzerinde biçim kontrolü ve iki Clippy denetimi geçti. Standart yapılandırmada 202, `microsoft-store` ile 170 test geçti. İkisinde de sadece `unc_copy_round_trip` atlandı. Bağımlılık uyarısı R09’da izleniyor. | R01 · Sistem panosunu sınamaya başla. H05 gerçek paylaşım testi ertelendi. Linux, macOS ve kurulu MSIX ile masaüstü doğrulaması yapılmadı. |
 | `5d0aa56` | H02 ve H06 ek kontrol | Alt klasör çakışmasında iptal testi önce dört öğeyi de iptal saydı. Düzeltmeden sonra hazır üst klasör tamamlanan bir öğe, kalan üç öğe iptal olarak sayıldı. 179 kitaplık, çakışma ve yapıştırma testi geçti. | Windows standart ve Microsoft Store denetimleri. |
 | `45b9d90` | H01 ek kontrol | İkinci kaynağın seçili klasöre veya dosyaya yazabildiği durum önce testte doğrulandı. Kaynak sırası değişse de artık işlem başlamıyor. 201 test geçti. | H02 ve H06 · Hazırlık sırasında iptal sayılarını doğrula. |
