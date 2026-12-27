@@ -400,35 +400,44 @@ impl ClipboardStore {
         }
     }
 
-    /// Consume the state after a paste that fully succeeded.
-    ///
-    /// The counterpart to [`ClipboardStore::clear`] in intent: only a completed,
-    /// uncancelled paste reaches this, so a cancelled or partially failed paste
-    /// keeps its state and the user can simply try again.
-    pub fn consume(&self, session: SessionId) {
-        let _lock = match self.acquire_state_lock() {
-            Ok(lock) => lock,
-            Err(error) => {
-                log_warn!("keeping clipboard state after paste: {error}");
-                return;
-            },
-        };
-        match self.load_inner(false) {
-            ClipboardState::Copied {
-                session: current, ..
-            } if current == session => {
-                self.clear_unlocked();
-                log_info!("copy state consumed after a successful paste");
-            },
-            ClipboardState::Copied { .. } => {
-                // A newer copy happened while this paste ran; keeping it is
-                // correct, since the user's most recent intent wins.
+    /// A paste consumes its snapshot only. A late --append can share the
+    /// session id without ever having participated in this copy.
+    pub fn consume(&self, pasted: &ClipboardState) -> anyhow::Result<()> {
+        let _lock = self.acquire_state_lock()?;
+        if let ClipboardState::Copied {
+            mut items,
+            session,
+            created,
+        } = self.load_inner(false)
+        {
+            if Some(session) != pasted.session() {
                 log_info!(
                     "a newer copy replaced the pasted session; keeping it"
                 );
-            },
-            ClipboardState::Empty => {},
+                return Ok(());
+            }
+
+            let consumed: std::collections::HashSet<_> =
+                pasted.items().iter().collect();
+            items.retain(|item| !consumed.contains(item));
+            if items.is_empty() {
+                self.clear_unlocked();
+                log_info!("copy state consumed after a successful paste");
+            } else {
+                self.write_state(&items, session, created)?;
+            }
         }
+        Ok(())
+    }
+
+    /// Use the same success policy for the command status and clipboard.
+    pub fn settle_paste(
+        &self,
+        pasted: &ClipboardState,
+        summary: crate::CopySummary,
+    ) -> anyhow::Result<()> {
+        summary.ensure_success()?;
+        self.consume(pasted)
     }
 
     fn try_lock_state(&self) -> std::io::Result<Option<PasteLock>> {
@@ -751,7 +760,7 @@ mod tests {
         let a = make_file(&fixture, "a.txt");
         let state = fixture.store.store(&[a]).unwrap();
 
-        fixture.store.consume(state.session().unwrap());
+        fixture.store.consume(&state).unwrap();
         assert_eq!(fixture.store.load(), ClipboardState::Empty);
     }
 
@@ -761,7 +770,7 @@ mod tests {
         let fixture = fixture();
         let a = make_file(&fixture, "a.txt");
         let state = fixture.store.store(&[a]).unwrap();
-        fixture.store.consume(state.session().unwrap());
+        fixture.store.consume(&state).unwrap();
 
         // A second store instance models a fresh process.
         let reopened = ClipboardStore::at(fixture.store.dir.clone());
@@ -780,7 +789,7 @@ mod tests {
         let new = fixture.store.store(std::slice::from_ref(&b)).unwrap();
         assert_ne!(old.session(), new.session());
 
-        fixture.store.consume(old.session().unwrap());
+        fixture.store.consume(&old).unwrap();
 
         assert_eq!(fixture.store.load().items(), &[b]);
     }

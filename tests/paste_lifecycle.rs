@@ -79,11 +79,8 @@ fn settle(
     state: &ClipboardState,
     outcome: &CopySummary,
 ) {
-    if let ClipboardState::Copied { session, .. } = state {
-        if outcome.ensure_success().is_ok() {
-            store.consume(*session);
-        }
-    }
+    let result = store.settle_paste(state, *outcome);
+    assert_eq!(result.is_ok(), outcome.succeeded());
 }
 
 #[tokio::test]
@@ -308,10 +305,7 @@ fn a_new_copy_re_arms_the_paste_state() {
     let second = workspace.file("src/second.txt", "2");
 
     let state = workspace.store.store(&[first]).expect("store");
-    workspace.store.consume(match &state {
-        ClipboardState::Copied { session, .. } => *session,
-        ClipboardState::Empty => unreachable!(),
-    });
+    workspace.store.consume(&state).unwrap();
     assert_eq!(workspace.store.load(), ClipboardState::Empty);
 
     // Only a fresh copy may bring the Paste entry back.
@@ -320,4 +314,39 @@ fn a_new_copy_re_arms_the_paste_state() {
         .store(std::slice::from_ref(&second))
         .expect("store");
     assert_eq!(workspace.store.load().items(), &[second]);
+}
+
+#[tokio::test]
+async fn paste_preserves_items_appended_after_the_snapshot() {
+    for mode in ["success", "cancel", "failure"] {
+        let w = Workspace::new();
+        let a = w.file("src/a", "first");
+        let b = w.file("src/b", "late");
+        let target = w.dir("out");
+        let controller = CopyController::new();
+        w.store.store(std::slice::from_ref(&a)).unwrap();
+        let _lock = w.store.try_lock_paste().unwrap();
+        let snapshot = w.store.load();
+        let appended = w
+            .store
+            .append(std::slice::from_ref(&b), SESSION_WINDOW)
+            .unwrap();
+        assert_eq!(appended.items(), &[a.clone(), b.clone()]);
+        match mode {
+            "cancel" => controller.cancel(),
+            "failure" => {
+                w.dir("out/a");
+            },
+            _ => {},
+        }
+        let outcome = paste(snapshot.items(), &target, &controller).await;
+        settle(&w.store, &snapshot, &outcome);
+        assert!(!target.join("b").exists());
+        if mode == "success" {
+            assert_eq!(std::fs::read(target.join("a")).unwrap(), b"first");
+            assert_eq!(w.store.load().items(), &[b]);
+        } else {
+            assert_eq!(w.store.load().items(), &[a, b]);
+        }
+    }
 }

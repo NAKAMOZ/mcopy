@@ -4,9 +4,9 @@
 
 | Alan | Güncel durum |
 | --- | --- |
-| Son tamamlanan iş | H02 · Eksik kopyanın başarı bildirmesini önle |
-| Üzerinde çalışılan görev | H03 |
-| Sıradaki adım | **H03** · Yapıştırmaya sonradan eklenen öğeleri koru. |
+| Son tamamlanan iş | H03 · Yapıştırma sırasında eklenen öğeleri koru |
+| Üzerinde çalışılan görev | H04 |
+| Sıradaki adım | **H04** · Uzun işlemler için işletim sistemi kilidi ve iki süreçli test ekle. |
 | Engel veya bekleyen karar | Yok |
 
 Sürüm numaraları önerilen çalışma sırasını gösterir. Önce doğrulanan hataları ele al. Sonraki aşamalarda ölçümlere ve test sonuçlarına göre öncelikleri güncelle.
@@ -47,10 +47,10 @@ Sürüm numaraları önerilen çalışma sırasını gösterir. Önce doğrulana
 
 ### Pano, eşzamanlılık ve ağ yolları
 
-- [ ] **H03 · Yüksek · Yapıştırma sırasında eklenen öğeleri koru** · [Oturum](src/clipboard/state.rs) · [Yapıştırma](src/clipboard/mod.rs)
-  - [ ] A ile yapıştırmayı başlat. İki saniyelik oturum penceresinde `--append` ile B’yi ekle. A’nın tamamlanmasını beklemeden B’nin aynı oturuma girdiğini testte göster.
-  - [ ] Başlangıçta işleme alınan seçimi sabitle. `consume` sırasında kilit altında yalnızca bu seçimi tüket. Sonradan gelen eklemeleri ve tamamen yeni bir oturumu koru.
-  - [ ] **Kabul** — İlk işlem yalnızca A’yı kopyalıyor. Başarıdan sonra yalnızca B hazır kalıyor. İptal veya hata durumunda iki öğe de korunuyor. Bağımsız yeni seçim eski işlem tarafından silinmiyor.
+- [x] **H03 · Yüksek · Yapıştırma sırasında eklenen öğeleri koru** · [Oturum](src/clipboard/state.rs) · [Yapıştırma](src/clipboard/mod.rs)
+  - [x] A ile yapıştırmayı başlat. İki saniyelik oturum penceresinde `--append` ile B’yi ekle. A’nın tamamlanmasını beklemeden B’nin aynı oturuma girdiğini testte göster.
+  - [x] Başlangıçta işleme alınan seçimi sabitle. `consume` sırasında kilit altında yalnızca bu seçimi tüket. Sonradan gelen eklemeleri ve tamamen yeni bir oturumu koru.
+  - [x] **Kabul** — İlk işlem yalnızca A’yı kopyalıyor. Başarıdan sonra yalnızca B hazır kalıyor. İptal veya hata durumunda iki öğe de korunuyor. Bağımsız yeni seçim eski işlem tarafından silinmiyor.
 
 - [ ] **H04 · Yüksek · Uzun kopyalamalarda tek yapıştırma kilidini koru** · [Kilit yönetimi](src/clipboard/state.rs)
   - [ ] İlk işlem kilidi tutarken testte kilit dosyasını 3.700 saniye yaşlandır. İkinci sürecin aynı anda kilit alabildiğini göster.
@@ -240,6 +240,7 @@ Yeni kayıtları en üste ekle. Tarih veya commit, görev kimliği, doğrulama s
 
 | Tarih veya commit | Görev | Yapılan ve doğrulanan | Sonraki adım veya engel |
 | --- | --- | --- | --- |
+| 2026-12-27 | H03 | Seçim işlem başında sabitlendi. 151 kitaplık ve 12 yapıştırma testi geçti. Sonradan eklenen B başarıda kaldı. İptal ve hatada A ve B birlikte korundu. | H04 · Uzun işlemler için işletim sistemi kilidi ve iki süreçli test ekle. |
 | 2026-12-27 | H02 | İki CLI regresyonu önce sıfır koduyla hatalı sonuç verdi. Düzeltme sonrası 173 test geçti. Kilitli dosya, tür çakışması, pencere durumu ve kısmi hata kapsandı. | H03 · Yapıştırmaya sonradan eklenen öğeleri koru. |
 | 2026-12-27 | H01 | Regresyon testi önce özgün içeriğin değiştiğini gösterdi. Ortak doğrulamadan sonra Windows’ta 150 kitaplık, 7 komut ve 2 CLI testi geçti. Unix bağlantı testi CI’da çalışacak. | H02 · Kısmi hataları motor sonucuna ve çıkış koduna taşı. |
 | `0fd6558` | İlk inceleme | Windows x64, Rust 1.99.1. Biçim ve iki Clippy denetimi geçti. Standart yapıda 178, Store özellikli yapıda 146 test geçti. Ek denemelerde H01–H08 yeniden üretildi. | H01 regresyon testini yaz. Grafik arayüz, kurulu MSIX, gerçek ağ paylaşımı, canlı güncelleme, Linux ve macOS henüz sınanmadı. |

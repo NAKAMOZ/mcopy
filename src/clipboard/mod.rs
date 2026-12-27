@@ -146,8 +146,7 @@ fn publish(state: &ClipboardState) {
 /// id needed to consume the state afterwards. Holding the guard for the whole
 /// paste is what stops two quick right-click Pastes from racing into the same
 /// destination.
-pub fn begin_paste()
--> Result<(Vec<PathBuf>, SessionId, PasteLock), PasteRefusal> {
+pub fn begin_paste() -> Result<(ClipboardState, PasteLock), PasteRefusal> {
     let store = ClipboardStore::new();
 
     let Some(lock) = store.try_lock_paste() else {
@@ -157,18 +156,20 @@ pub fn begin_paste()
     // Load *after* taking the lock so a concurrent copy cannot slip a different
     // session in between the check and the read.
     match store.load() {
-        ClipboardState::Copied { items, session, .. } => {
-            Ok((items, session, lock))
-        },
+        state @ ClipboardState::Copied { .. } => Ok((state, lock)),
         ClipboardState::Empty => Err(PasteRefusal::NothingToPaste),
     }
 }
 
 /// Consume the copy state after a paste that fully succeeded.
-pub fn finish_paste(session: SessionId) {
+pub fn finish_paste(
+    pasted: &ClipboardState,
+    summary: crate::CopySummary,
+) -> anyhow::Result<()> {
     let store = ClipboardStore::new();
-    store.consume(session);
-    publish(&store.load());
+    store.settle_paste(pasted, summary)?;
+    platform::sync_paste_visibility(!store.load().is_empty());
+    Ok(())
 }
 
 /// Re-assert menu visibility from the state on disk.

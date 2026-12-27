@@ -151,7 +151,7 @@ pub async fn run_paste(
     // Take the single-flight lock and read the validated sources together, so
     // two quick right-click Pastes cannot both proceed. The guard is held for
     // the whole operation and released even if this returns early.
-    let (sources, session, _lock) = match clipboard::begin_paste() {
+    let (selection, _lock) = match clipboard::begin_paste() {
         Ok(started) => started,
         Err(refusal) => {
             log_info!("paste refused: {refusal:?}");
@@ -159,7 +159,7 @@ pub async fn run_paste(
         },
     };
 
-    if let Err(error) = validate_destination(&target, &sources) {
+    if let Err(error) = validate_destination(&target, selection.items()) {
         return report_paste_error(&error.to_string());
     }
 
@@ -183,13 +183,11 @@ pub async fn run_paste(
     // current thread and run discovery + copying on Tokio worker threads.
     let copy_task = tokio::spawn(async move {
         let result: anyhow::Result<CopySummary> = async {
+            let sources = selection.items();
             let source_count = sources.len();
             let per_source: Vec<anyhow::Result<Vec<CopyItem>>> =
-                stream::iter(sources)
-                    .map(|src| {
-                        let target = &target;
-                        async move { collect_files(&src, target).await }
-                    })
+                stream::iter(0..source_count)
+                    .map(|i| collect_files(&sources[i], &target))
                     .buffer_unordered(concurrency)
                     .collect()
                     .await;
@@ -251,15 +249,13 @@ pub async fn run_paste(
                 progress_clone.fail(error.to_string());
             },
         }
-        result
+        (selection, result)
     });
 
     ui::show_progress_window(progress, controller, conflict_rx);
 
-    let summary = copy_task.await??;
-    summary.ensure_success()?;
-    clipboard::finish_paste(session);
-    Ok(())
+    let (selection, result) = copy_task.await?;
+    clipboard::finish_paste(&selection, result?)
 }
 
 /// Reject a destination before any work starts.
