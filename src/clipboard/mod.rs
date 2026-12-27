@@ -86,7 +86,7 @@ pub fn current_state() -> ClipboardState {
 /// Forget the copy state.
 pub fn clear_clipboard() -> anyhow::Result<()> {
     let store = ClipboardStore::new();
-    store.clear();
+    store.clear()?;
     publish(&ClipboardState::Empty);
     Ok(())
 }
