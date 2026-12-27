@@ -4,10 +4,10 @@
 
 | Alan | Güncel durum |
 | --- | --- |
-| Son tamamlanan iş | H02 ve H06 · Hazırlıkta tamamlanan klasörleri iptal edilenlerden ayır |
-| Üzerinde çalışılan görev | H01–H08 son kontrolleri |
-| Sıradaki adım | Standart ve Microsoft Store yapılandırmalarını doğrula. |
-| Engel veya bekleyen karar | H05 · Gerçek bir test paylaşımında çift yönlü kopyalama bekleniyor. |
+| Son tamamlanan iş | H01–H08 · Yerel düzeltmeler ve Windows otomatik testleri |
+| Üzerinde çalışılan görev | Yok |
+| Sıradaki adım | **R01** · Aktarım sırasında başka bir uygulamada kopyalanan metnin korunduğunu doğrula. |
+| Engel veya bekleyen karar | H05 · Gerçek ağ paylaşımında çift yönlü kopyalama testi kullanıcı isteğiyle beklemede. |
 
 Sürüm numaraları önerilen çalışma sırasını gösterir. Önce doğrulanan hataları ele al. Sonraki aşamalarda ölçümlere ve test sonuçlarına göre öncelikleri güncelle.
 
@@ -62,13 +62,14 @@ Sürüm numaraları önerilen çalışma sırasını gösterir. Önce doğrulana
 - [ ] **H05 · Yüksek · Windows ağ yollarını mutlak tut** · [Yol işlemleri](src/util/path.rs) · [Pano kaydı](src/clipboard/state.rs)
   - [x] `\\?\UNC\server\share\dir` girdisinin `UNC\server\share\dir` biçiminde göreli yola dönüştüğünü birim testine ekle.
   - [x] Dosya işlemlerinde özgün yolu koru. Görüntüleme için sadeleştirirken UNC ağ yollarını ve sürücü yollarını ayrı işle.
-  - [ ] **Kabul** — Normal ve uzun UNC yolları, uzun sürücü yolları ve sürücü kökleri pano kaydı ve yeniden okuma sonrasında aynı konumu gösteriyor. Gerçek bir test paylaşımında kaynak ve hedef yönlerini ayrı ayrı dene.
+  - [x] Normal ve uzun UNC yollarının, uzun sürücü yollarının ve sürücü köklerinin pano kaydında mutlak kaldığını doğrula. Yerel uzun yol biçimini depodan yeniden oku.
+  - [ ] **Kabul** — Gerçek bir test paylaşımında kaynak ve hedef yönlerini ayrı ayrı dene. Yazılabilir test klasörünü `MCOPY_TEST_SHARE` olarak ayarladıktan sonra `cargo test --locked --test cli_conflicts unc_copy_round_trip -- --ignored --exact` çalıştır.
 
 ### Çakışmalar, dosya özellikleri ve temizleme
 
-- [x] **H06 · Orta · Klasör çakışmasında sağlam dosyaları kopyalamaya devam et** · [Dizin hazırlığı](src/copy/walk.rs) · [Çakışmalar](src/copy/conflict.rs)
+- [x] **H06 · Orta · Klasör çakışmasında sağlam dosyaları kopyalamaya devam et** · [Dizin hazırlığı](src/copy/directories.rs) · [Çakışmalar](src/copy/conflict.rs)
   - [x] Kaynakta `project/nested/a.txt` ile `project/sibling.txt` oluştur. Hedefte `project/nested` adında normal bir dosya bulunsun. Ters tür çakışmasını da test et.
-  - [x] `precreate_directories` öncesinde tür çakışmalarını belirle. `skip` yalnızca ilgili dalı atlasın. `rename` tüm alt ağacı yeni ada taşısın.
+  - [x] Dizinleri üstten alta hazırlarken tür çakışmalarını belirle. `skip` yalnızca ilgili dalı atlasın. `rename` tüm alt ağacı yeni ada taşısın.
   - [x] `overwrite` ve `ask` için tür değişiminde uygulanacak davranışı belirle ve belgele. Açık karar olmadan mevcut klasörü veya dosyayı silme.
   - [x] İç içe klasörlerde çakışma yanıtı beklenirken iptal et. Hazırlanan üst dizinin tamamlananlara, başlanmayan işlerin iptallere eklendiğini doğrula.
   - [x] **Kabul** — Çakışmayan `sibling.txt` kopyalanıyor. Her seçenek için hedef içeriği ve H02 sonuç sayıları kararlaştırılan davranışla eşleşiyor.
@@ -91,7 +92,7 @@ Bu bölümdeki maddeler kod incelemesinden geliyor. Önce ilgili ortamda davran�
 
 - [ ] **R01 · Sistem panosunda daha yeni içeriği koru** · [Pano yayını](src/clipboard/mod.rs)
   - [ ] Uzun bir aktarıma başla ve aktarım sürerken başka bir uygulamadan metin kopyalanmasını taklit et.
-  - [ ] mcopy oturumunu temizleme ve menüyü güncelleme işlemlerini sistem panosuna metin yazma işleminden ayır.
+  - [x] mcopy oturumunu temizleme ve menüyü güncelleme işlemlerini sistem panosuna metin yazma işleminden ayır. Bu ayrım H03 ve H08 kapsamında yapıldı.
   - [ ] **Kabul** — Aktarım bittiğinde yeni metin sistem panosunda, H03 kapsamında sonradan eklenen seçim de mcopy’de kalıyor.
 
 - [ ] **R02 · Geçici erişim kaybında seçimi sakla** · [Kaynak doğrulama](src/clipboard/state.rs) · [Hata sınıfları](src/copy/error.rs)
@@ -242,14 +243,15 @@ Yeni kayıtları en üste ekle. Tarih veya commit, görev kimliği, doğrulama s
 
 | Tarih veya commit | Görev | Yapılan ve doğrulanan | Sonraki adım veya engel |
 | --- | --- | --- | --- |
-| 2026-12-27 | H02 ve H06 ek kontrol | Alt klasör çakışmasında iptal testi önce dört öğeyi de iptal saydı. Düzeltmeden sonra hazır üst klasör tamamlanan bir öğe, kalan üç öğe iptal olarak sayıldı. 179 kitaplık, çakışma ve yapıştırma testi geçti. | Windows standart ve Microsoft Store denetimleri. |
-| 2026-12-27 | H01 ek kontrol | İkinci kaynağın seçili klasöre veya dosyaya yazabildiği durum önce testte doğrulandı. Kaynak sırası değişse de artık işlem başlamıyor. 201 test geçti. | H02 ve H06 · Hazırlık sırasında iptal sayılarını doğrula. |
-| 2026-12-27 | H08 | Kilitli kaydı silme testi önce başarısız oldu. Silme ve okuma hataları artık bildiriliyor. Kilitliyken menü için seçim korunuyor, kilit kalkınca yeniden deneme ve boş depoyu temizleme başarılı. 200 test geçti. H05 ağ testi beklemede. | H01 · Birden çok kaynak seçildiğinde birinin diğerinin üzerine yazılmasını önle. |
-| 2026-12-27 | H07 | Yeni sınır testi önce tam 4 MiB dosyada başarısız oldu. Açık dosyada tarih izinlerden önce uygulanınca 7 motor testi geçti. Üstveri uyarıları günlüğe yazılıyor. | H08 · Silme ve tüketme hatalarını bildir, menü durumunu doğrula. |
-| 2026-12-27 | H06 | 176 test geçti. İki ek uç durum eklendikten sonra 10 CLI ve çakışma testi de geçti. Her iki yönde dosya ve klasör çakışmalarında atlama, yeni ad ve güvenli ret doğrulandı. H01 için nokta ve üst dizin örtüşmesi de sınandı. H05’in gerçek paylaşım testi kullanıcı isteğiyle ertelendi. | H07 · Salt okunur dosyalarda üstveri sırasını düzelt. |
-| 2026-12-27 | H05 | 179 test geçti. UNC, sürücü kökü ve uzun yol kayıtları korundu. Gerçek ağ paylaşımı bağlı olmadığı için `MCOPY_TEST_SHARE` kullanan `unc_copy_round_trip` testi beklemede. | H06 · Tür çakışmalarını ilgili alt ağaca sınırla. |
-| 2026-12-27 | H04 | 172 test geçti. Ayrı işlemdeki 3.700 saniye yaşlandırılan kilit ikinci ve üçüncü girişleri engelledi. Normal ve zorla kapanışta kilit serbest kaldı. Unix kilidi yerel olarak çalıştırılmadı. | H05 · UNC yollarını koru ve pano kayıtlarını sına. |
-| 2026-12-27 | H03 | Seçim işlem başında sabitlendi. 151 kitaplık ve 12 yapıştırma testi geçti. Sonradan eklenen B başarıda kaldı. İptal ve hatada A ve B birlikte korundu. | H04 · Uzun işlemler için işletim sistemi kilidi ve iki süreçli test ekle. |
-| 2026-12-27 | H02 | İki CLI regresyonu önce sıfır koduyla hatalı sonuç verdi. Düzeltme sonrası 173 test geçti. Kilitli dosya, tür çakışması, pencere durumu ve kısmi hata kapsandı. | H03 · Yapıştırmaya sonradan eklenen öğeleri koru. |
-| 2026-12-27 | H01 | Regresyon testi önce özgün içeriğin değiştiğini gösterdi. Ortak doğrulamadan sonra Windows’ta 150 kitaplık, 7 komut ve 2 CLI testi geçti. Unix bağlantı testi CI’da çalışacak. | H02 · Kısmi hataları motor sonucuna ve çıkış koduna taşı. |
+| 2026-12-27 | H01–H08 son kontrolleri | Windows x64 üzerinde biçim kontrolü ve iki Clippy denetimi geçti. Standart yapılandırmada 202, `microsoft-store` ile 170 test geçti. İkisinde de sadece `unc_copy_round_trip` atlandı. Bağımlılık uyarısı R09’da izleniyor. | R01 · Sistem panosunu sınamaya başla. H05 gerçek paylaşım testi ertelendi. Linux, macOS ve kurulu MSIX ile masaüstü doğrulaması yapılmadı. |
+| `5d0aa56` | H02 ve H06 ek kontrol | Alt klasör çakışmasında iptal testi önce dört öğeyi de iptal saydı. Düzeltmeden sonra hazır üst klasör tamamlanan bir öğe, kalan üç öğe iptal olarak sayıldı. 179 kitaplık, çakışma ve yapıştırma testi geçti. | Windows standart ve Microsoft Store denetimleri. |
+| `45b9d90` | H01 ek kontrol | İkinci kaynağın seçili klasöre veya dosyaya yazabildiği durum önce testte doğrulandı. Kaynak sırası değişse de artık işlem başlamıyor. 201 test geçti. | H02 ve H06 · Hazırlık sırasında iptal sayılarını doğrula. |
+| `c199037` | H08 | Kilitli kaydı silme testi önce başarısız oldu. Silme ve okuma hataları artık bildiriliyor. Kilitliyken menü için seçim korunuyor, kilit kalkınca yeniden deneme ve boş depoyu temizleme başarılı. 200 test geçti. H05 ağ testi beklemede. | H01 · Birden çok kaynak seçildiğinde birinin diğerinin üzerine yazılmasını önle. |
+| `88ff0a1` | H07 | Yeni sınır testi önce tam 4 MiB dosyada başarısız oldu. Açık dosyada tarih izinlerden önce uygulanınca 7 motor testi dahil 197 test geçti. Üstveri uyarıları günlüğe yazılıyor. | H08 · Silme ve tüketme hatalarını bildir, menü durumunu doğrula. |
+| `efdad4c` | H06 | 10 CLI ve çakışma testi dahil 196 test geçti. Her iki yönde dosya ve klasör çakışmalarında atlama, yeni ad ve güvenli ret doğrulandı. H01 için nokta ve üst dizin örtüşmesi de sınandı. H05’in gerçek paylaşım testi kullanıcı isteğiyle ertelendi. | H07 · Salt okunur dosyalarda üstveri sırasını düzelt. |
+| `9807417` | H05 | 191 test geçti. UNC, sürücü kökü ve uzun yol kayıtları korundu. Gerçek ağ paylaşımı bağlı olmadığı için `MCOPY_TEST_SHARE` kullanan `unc_copy_round_trip` testi beklemede. | H06 · Tür çakışmalarını ilgili alt ağaca sınırla. |
+| `63bf2d1` | H04 | 188 test geçti. Ayrı işlemdeki 3.700 saniye yaşlandırılan kilit ikinci ve üçüncü girişleri engelledi. Normal ve zorla kapanışta kilit serbest kaldı. Unix kilidi yerel olarak çalıştırılmadı. | H05 · UNC yollarını koru ve pano kayıtlarını sına. |
+| `81a60b7` | H03 | Seçim işlem başında sabitlendi. 12 yapıştırma testi dahil 186 test geçti. Sonradan eklenen B başarıda kaldı. İptal ve hatada A ve B birlikte korundu. | H04 · Uzun işlemler için işletim sistemi kilidi ve iki süreçli test ekle. |
+| `506cbbf` | H02 | İki CLI regresyonu önce sıfır koduyla hatalı sonuç verdi. Düzeltme sonrası 185 test geçti. Kilitli dosya, tür çakışması, pencere durumu ve kısmi hata kapsandı. | H03 · Yapıştırmaya sonradan eklenen öğeleri koru. |
+| `be7ef76` | H01 | Regresyon testi önce özgün içeriğin değiştiğini gösterdi. Ortak doğrulamadan sonra Windows’ta 181 test geçti. Unix bağlantı testi bu ortamda çalıştırılmadı. | H02 · Kısmi hataları motor sonucuna ve çıkış koduna taşı. |
 | `0fd6558` | İlk inceleme | Windows x64, Rust 1.99.1. Biçim ve iki Clippy denetimi geçti. Standart yapıda 178, Store özellikli yapıda 146 test geçti. Ek denemelerde H01–H08 yeniden üretildi. | H01 regresyon testini yaz. Grafik arayüz, kurulu MSIX, gerçek ağ paylaşımı, canlı güncelleme, Linux ve macOS henüz sınanmadı. |

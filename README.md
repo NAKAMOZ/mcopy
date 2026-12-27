@@ -135,8 +135,7 @@ merge and conflicts are resolved for the files inside. If a file and folder
 share a name, Skip leaves the affected branch alone and Keep Both renames
 the entire branch. Replace is disabled for these conflicts. The CLI overwrite
 policy reports a failure for the branch and continues with other items.
-Pasting back into the
-source folder still creates a new sibling automatically.
+Pasting an item into its own parent creates a new sibling automatically.
 
 A failed **Copy with mcopy** opens an error window. Concurrent selections
 share that window. Terminal `mcopy copy` reports errors without opening it.
@@ -175,8 +174,10 @@ nonzero code, including with `--no-progress`. Other readable items still copy.
 A completed data transfer preserves file modification times and permissions
 where the destination supports them. Metadata warnings go to the log and do
 not change the copy exit code.
+
 A partial paste keeps the selection available for retry. Both commands reject
-a destination inside a source directory before creating it.
+a destination inside a source directory before creating it. A paste also stops
+if one selected item could overwrite another selected source.
 
 ```console
 mcopy paste Downloads --on-conflict rename
@@ -211,7 +212,7 @@ command exits with a nonzero code. The Paste entries stay visible while a
 selection remains. Use `mcopy clear` to retry cleanup without copying again.
 
 Concurrent pastes are prevented by a lock: a second paste started while one is
-running is refused rather than allowed to race into the same folder.
+running is refused. The operating system releases the lock on process exit.
 
 ### Concurrency
 

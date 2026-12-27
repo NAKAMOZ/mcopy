@@ -4,6 +4,21 @@ All notable user-facing changes to this project are documented in this file.
 
 ## [Unreleased]
 
+### Fixed
+
+- Reject destinations inside a source folder before creating them. Protect
+  selected files and folders from other items in the same paste.
+- Report incomplete transfers, refusals and cancellations with a nonzero exit
+  code, including when terminal progress is disabled.
+- Keep new selections made during a paste. Report clipboard cleanup failures
+  and keep the Paste command available while a selection remains.
+- Keep the paste lock active for long transfers and release it on process exit.
+- Preserve absolute Windows network paths and extended-length drive paths
+  when saving and reading a selection.
+- Resolve file and folder type conflicts for the affected branch while
+  continuing to copy independent items.
+- Preserve modification times when copying large read-only files.
+
 ## [1.0.0] - 2026-12-27
 
 ### Copy and paste
