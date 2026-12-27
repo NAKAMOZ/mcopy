@@ -194,16 +194,26 @@ pub async fn run_paste(
             let sources = selection.items();
             let source_count = sources.len();
             let per_source: Vec<Vec<CopyItem>> = stream::iter(0..source_count)
+                .take_while(|_| {
+                    std::future::ready(!controller_clone.is_cancelled())
+                })
                 .map(|index| {
                     let source = &sources[index];
-                    plan_source(source, &target, selection.source_error(source))
+                    plan_source(
+                        source,
+                        &target,
+                        selection.source_error(source),
+                        &controller_clone,
+                    )
                 })
                 .buffer_unordered(concurrency)
                 .collect()
                 .await;
 
+            if controller_clone.is_cancelled() {
+                return Ok(CopySummary::cancelled(source_count));
+            }
             let all_files: Vec<_> = per_source.into_iter().flatten().collect();
-
             if all_files.is_empty() {
                 anyhow::bail!("{}", PasteRefusal::NothingToPaste.message());
             }
@@ -275,6 +285,7 @@ async fn plan_source(
     source: &Path,
     target: &Path,
     unavailable: Option<mcopy::CopyErrorKind>,
+    control: &CopyController,
 ) -> Vec<CopyItem> {
     if let Some(kind) = unavailable {
         return vec![CopyItem::source_failure(
@@ -284,14 +295,16 @@ async fn plan_source(
             kind.describe().into(),
         )];
     }
-    collect_files(source, target).await.unwrap_or_else(|error| {
-        vec![CopyItem::source_failure(
-            source,
-            target,
-            mcopy::CopyErrorKind::from_anyhow(&error),
-            error.to_string(),
-        )]
-    })
+    mcopy::collect_files_with_control(source, target, control)
+        .await
+        .unwrap_or_else(|error| {
+            vec![CopyItem::source_failure(
+                source,
+                target,
+                mcopy::CopyErrorKind::from_anyhow(&error),
+                error.to_string(),
+            )]
+        })
 }
 
 /// Reject a destination before any work starts.
@@ -617,7 +630,8 @@ mod tests {
         std::fs::create_dir(&dst).unwrap();
         let src = dir.path().join("ready");
         std::fs::write(&src, b"ready").unwrap();
-        let mut items = plan_source(&src, &dst, None).await;
+        let control = CopyController::new();
+        let mut items = plan_source(&src, &dst, None, &control).await;
         for kind in [
             mcopy::CopyErrorKind::PermissionDenied,
             mcopy::CopyErrorKind::Unavailable,
@@ -627,13 +641,19 @@ mod tests {
                     &dir.path().join(kind.describe()),
                     &dst,
                     Some(kind),
+                    &control,
                 )
                 .await,
             );
         }
         items.extend(
-            plan_source(&dir.path().join("lost during planning"), &dst, None)
-                .await,
+            plan_source(
+                &dir.path().join("lost during planning"),
+                &dst,
+                None,
+                &control,
+            )
+            .await,
         );
         let summary = copy_files_with_options(
             items,

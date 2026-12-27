@@ -691,6 +691,17 @@ mod tests {
     }
 
     #[test]
+    fn cancelled_discovery_shows_cancelled_even_before_totals() {
+        let progress = CopyProgress::preparing();
+        let controller = CopyController::new();
+        controller.cancel();
+        progress.finish(CopySummary::cancelled(1));
+        let snapshot = progress.snapshot();
+        assert!(snapshot.is_cancelled_terminal());
+        assert_eq!(snapshot.window_title(&controller), "mcopy - Cancelled");
+    }
+
+    #[test]
     fn terminal_state_is_latched_on_first_transition() {
         let progress = CopyProgress::new(1);
         progress.cancelled();

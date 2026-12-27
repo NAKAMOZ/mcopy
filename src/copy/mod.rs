@@ -13,8 +13,8 @@ pub use controller::CopyController;
 pub use error::CopyErrorKind;
 pub use progress::{ProgressCallback, ProgressPhase, ProgressUpdate};
 pub use walk::{
-    CopyItem, CopyItemKind, collect_files, precreate_directories,
-    unique_copy_destination,
+    CopyItem, CopyItemKind, collect_files, collect_files_with_control,
+    precreate_directories, unique_copy_destination,
 };
 
 use crate::log_warn;
@@ -106,7 +106,7 @@ pub async fn copy_files_with_progress(
 
 /// Copy filesystem items with explicit conflict resolution.
 pub async fn copy_files_with_options(
-    items: Vec<CopyItem>,
+    mut items: Vec<CopyItem>,
     concurrency: usize,
     callback: Option<ProgressCallback>,
     control: Option<CopyController>,
@@ -126,6 +126,9 @@ pub async fn copy_files_with_options(
         &conflict,
     )
     .await;
+    if control.is_cancelled() {
+        return Ok(plan.cancelled_summary(&mut items));
+    }
     stream::iter(items.into_iter().map(|mut item| {
         let blocked = plan.route(
             &mut item.dst,

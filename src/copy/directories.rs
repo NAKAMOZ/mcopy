@@ -3,10 +3,10 @@
 
 use super::{
     ConflictAction, ConflictResolver, CopyController, CopyErrorKind, CopyItem,
-    CopyItemKind, ItemOutcome,
+    CopyItemKind, CopySummary, ItemOutcome,
 };
 use futures::{StreamExt, stream};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap};
 use std::io;
 use std::path::{Path, PathBuf};
 use tokio::fs;
@@ -21,6 +21,7 @@ enum Branch {
 #[derive(Default)]
 pub(super) struct DirectoryPlan {
     branches: HashMap<PathBuf, Branch>,
+    completed: usize,
 }
 
 impl DirectoryPlan {
@@ -32,11 +33,17 @@ impl DirectoryPlan {
     ) -> Self {
         let mut plan = Self::default();
         let mut levels = BTreeMap::new();
-        let mut directories = HashSet::new();
+        let mut directories = HashMap::new();
         for (i, item) in items.iter().enumerate() {
-            if matches!(item.kind, CopyItemKind::Directory)
-                && directories.insert(item.dst.as_path())
-            {
+            if control.is_cancelled() {
+                return plan;
+            }
+            if !matches!(item.kind, CopyItemKind::Directory) {
+                continue;
+            }
+            let count = directories.entry(item.dst.as_path()).or_insert(0usize);
+            *count += 1;
+            if *count == 1 {
                 levels
                     .entry(item.dst.components().count())
                     .or_insert_with(Vec::new)
@@ -45,7 +52,11 @@ impl DirectoryPlan {
         }
 
         for level in levels.into_values() {
+            if control.is_cancelled() {
+                break;
+            }
             let results: Vec<_> = stream::iter(level)
+                .take_while(|_| std::future::ready(!control.is_cancelled()))
                 .map(|i| {
                     let item = &items[i];
                     let mut dst = item.dst.clone();
@@ -53,40 +64,74 @@ impl DirectoryPlan {
                     let is_root = !item
                         .dst
                         .parent()
-                        .is_some_and(|p| directories.contains(p));
+                        .is_some_and(|p| directories.contains_key(p));
                     async move {
                         if blocked {
                             return None;
                         }
                         if !control.wait_until_resumed().await {
-                            return Some((item.dst.clone(), Branch::Cancelled));
+                            return None;
                         }
-                        match prepare_one(
+                        let branch = prepare_one(
                             &item.src, &dst, control, resolver, items, is_root,
                         )
                         .await
-                        {
-                            Ok(None) => None,
-                            Ok(Some(branch)) => {
-                                Some((item.dst.clone(), branch))
-                            },
-                            Err(error) => Some((
-                                item.dst.clone(),
-                                Branch::Failed(
-                                    CopyErrorKind::classify(&error),
-                                    error.to_string(),
-                                ),
-                            )),
-                        }
+                        .unwrap_or_else(|error| {
+                            Some(Branch::Failed(
+                                CopyErrorKind::classify(&error),
+                                error.to_string(),
+                            ))
+                        });
+                        Some((i, branch))
                     }
                 })
                 .buffer_unordered(concurrency.max(1))
                 .filter_map(std::future::ready)
                 .collect()
                 .await;
-            plan.branches.extend(results);
+            for (index, branch) in results {
+                let dst = &items[index].dst;
+                if matches!(branch, None | Some(Branch::Rename(_))) {
+                    plan.completed += directories[dst.as_path()];
+                }
+                if let Some(branch) = branch {
+                    plan.branches.insert(dst.clone(), branch);
+                }
+            }
         }
         plan
+    }
+
+    /// No leaf has started yet. Count prior decisions without scheduling
+    /// the remaining tree just to report cancellation.
+    pub(super) fn cancelled_summary(
+        &self,
+        items: &mut [CopyItem],
+    ) -> CopySummary {
+        let mut summary = CopySummary {
+            copied: self.completed,
+            was_cancelled: true,
+            ..Default::default()
+        };
+        if self
+            .branches
+            .values()
+            .any(|branch| matches!(branch, Branch::Skip | Branch::Failed(..)))
+        {
+            for item in items.iter_mut() {
+                match self.route(
+                    &mut item.dst,
+                    matches!(item.kind, CopyItemKind::Directory),
+                ) {
+                    Some(ItemOutcome::Skipped) => summary.skipped += 1,
+                    Some(ItemOutcome::Failed(..)) => summary.failed += 1,
+                    _ => {},
+                }
+            }
+        }
+        summary.cancelled =
+            items.len() - summary.copied - summary.failed - summary.skipped;
+        summary
     }
 
     /// A blocked parent supplies the outcome for every descendant, including
@@ -134,6 +179,9 @@ async fn prepare_one(
         if let Some(parent) = dst.parent() {
             fs::create_dir_all(parent).await?;
         }
+    }
+    if control.is_cancelled() {
+        return Ok(Some(Branch::Cancelled));
     }
     match fs::create_dir(dst).await {
         Ok(()) => return Ok(None),

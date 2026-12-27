@@ -4,9 +4,9 @@
 
 | Alan | Güncel durum |
 | --- | --- |
-| Son tamamlanan iş | R02 · Geçici erişim kaybında seçimi sakla |
-| Üzerinde çalışılan görev | R03 |
-| Sıradaki adım | **R03** · Geniş bir ağaçta tarama ve dizin hazırlığı iptal sürelerini ölç. |
+| Son tamamlanan iş | R03 · Hazırlık aşamasında iptale yanıt ver |
+| Üzerinde çalışılan görev | R04 |
+| Sıradaki adım | **R04** · Doğrudan ve klasör içinde seçilen sembolik bağlantıları karşılaştır. |
 | Engel veya bekleyen karar | H05 · Gerçek ağ paylaşımında çift yönlü kopyalama testi kullanıcı isteğiyle beklemede. |
 
 Sürüm numaraları önerilen çalışma sırasını gösterir. Önce doğrulanan hataları ele al. Sonraki aşamalarda ölçümlere ve test sonuçlarına göre öncelikleri güncelle.
@@ -100,10 +100,10 @@ Bu bölümdeki maddeler kod incelemesinden geliyor. Önce ilgili ortamda davran�
   - [x] `exists()` ile bütün hataları kayıp dosyaya dönüştüren denetimi değiştir. Geçici sorunları kullanıcıya bildir ve yeniden denenecek öğeleri koru.
   - [x] **Kabul** — Erişim geri geldiğinde aynı seçim yeniden kullanılabiliyor. Gerçekten silinen öğeler ayıklanıyor ve ulaşılabilen dosyalar işleniyor.
 
-- [ ] **R03 · Hazırlık aşamasında iptale yanıt ver** · [Tarama](src/copy/walk.rs) · [Denetleyici](src/copy/controller.rs) · [Yapıştırma](src/cli/commands.rs)
-  - [ ] Geniş klasör ağacında tarama ve dizin hazırlığı sırasında iptal isteğinden durmaya kadar geçen süreyi ölç.
-  - [ ] Klasör ve girdi döngülerine iptal denetimi ekle. Yeni işler başlatmayı durdur ve çalışan dosya sistemi çağrılarını güvenle sonuçlandır.
-  - [ ] **Kabul** — İptal sonrasında yeni dal taranmıyor, dosya kopyalama başlamıyor, pencere iptali bildiriyor ve seçim korunuyor. Önceki ve yeni süreleri kaydet.
+- [x] **R03 · Hazırlık aşamasında iptale yanıt ver** · [Tarama](src/copy/walk.rs) · [Denetleyici](src/copy/controller.rs) · [Yapıştırma](src/cli/commands.rs)
+  - [x] Geniş klasör ağacında tarama ve dizin hazırlığı sırasında iptal isteğinden durmaya kadar geçen süreyi ölç.
+  - [x] Klasör ve girdi döngülerine iptal denetimi ekle. Yeni işler başlatmayı durdur ve çalışan dosya sistemi çağrılarını güvenle sonuçlandır.
+  - [x] **Kabul** — İptal sonrasında yeni dal taranmıyor, dosya kopyalama başlamıyor, pencere iptali bildiriyor ve seçim korunuyor. Önceki ve yeni süreleri kaydet.
 
 - [ ] **R04 · Sembolik bağlantıların kopyalanma kuralını netleştir** · [Seçim](src/clipboard/mod.rs) · [Tarama](src/copy/walk.rs)
   - [ ] Doğrudan seçilmiş bağlantı ile klasör içindeki bağlantının davranışını karşılaştır. Dosya, dizin, göreli hedef ve kopuk bağlantıyı kapsa.
@@ -243,6 +243,7 @@ Yeni kayıtları en üste ekle. Tarih veya commit, görev kimliği, doğrulama s
 
 | Tarih veya commit | Görev | Yapılan ve doğrulanan | Sonraki adım veya engel |
 | --- | --- | --- | --- |
+| 2026-12-27 | R03 | 128 alt dizin ve 1.024 dosya ile ilk bekleme anında iptal istendi. Üç yerel denemenin ortanca süresi taramada 23,30 ms’den 0,39 ms’ye, dizin hazırlığında 10,26 ms’den 0,92 ms’ye indi. Tarama artık 1.153 öğe yerine sıfır öğe döndürüyor. Pencere durumu ve seçim doğrulandı. 210 test ve Clippy geçti. | R04 · Doğrudan ve klasör içinde seçilen sembolik bağlantıları karşılaştır. |
 | 2026-12-27 | R02 | 207 test geçti. Silinen öğe kalıcı olarak ayıklandı. Erişim reddi ve kopmuş ağ paylaşımı hata kodlarıyla taklit edildi. Aynı seçim erişim geri gelince kullanılabildi. Erişilebilir öğeler kopyalandı. | R03 · Geniş bir ağaçta tarama ve dizin hazırlığı iptal sürelerini ölç. |
 | 2026-12-27 | R01 | 5 MiB aktarımın ilk parçasında ikinci seçim eklendi ve başka uygulamanın metin kopyalaması taklit edildi. Yapıştırma ve temizleme metni değiştirmedi. İkinci seçim yapıştırma sonrası kaldı. Yalıtılmış pano ile 174 test geçti. | R02 · Silinen ve geçici olarak erişilemeyen kaynakları ayır. |
 | 2026-12-27 | H01–H08 son kontrolleri | Windows x64 üzerinde biçim kontrolü ve iki Clippy denetimi geçti. Standart yapılandırmada 202, `microsoft-store` ile 170 test geçti. İkisinde de sadece `unc_copy_round_trip` atlandı. Bağımlılık uyarısı R09’da izleniyor. | R01 · Sistem panosunu sınamaya başla. H05 gerçek paylaşım testi ertelendi. Linux, macOS ve kurulu MSIX ile masaüstü doğrulaması yapılmadı. |

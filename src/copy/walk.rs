@@ -1,5 +1,5 @@
 use crate::calculate_concurrency;
-use crate::copy::CopyErrorKind;
+use crate::copy::{CopyController, CopyErrorKind};
 use futures::{StreamExt, stream};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -104,9 +104,24 @@ pub async fn collect_files(
     src_root: &Path,
     dst_root: &Path,
 ) -> anyhow::Result<Vec<CopyItem>> {
-    // Check whether the source is a file or a directory.
+    collect_files_with_control(src_root, dst_root, &CopyController::new()).await
+}
+
+/// Stop scheduling reads on cancellation. Drain outstanding filesystem calls
+/// and discard any partial plan so it can never be submitted for copying.
+pub async fn collect_files_with_control(
+    src_root: &Path,
+    dst_root: &Path,
+    control: &CopyController,
+) -> anyhow::Result<Vec<CopyItem>> {
+    if control.is_cancelled() {
+        return Ok(Vec::new());
+    }
     let metadata = fs::symlink_metadata(src_root).await?;
 
+    if control.is_cancelled() {
+        return Ok(Vec::new());
+    }
     let mut dst_path = match src_root.file_name() {
         Some(src_name) => dst_root.join(src_name),
         None => dst_root.to_path_buf(),
@@ -115,11 +130,23 @@ pub async fn collect_files(
     // Pasting an item into its own parent directory would otherwise map `dst`
     // right back onto `src` and truncate or overwrite the source in place.
     if is_same_existing_path(src_root, &dst_path) {
-        dst_path = unique_copy_destination(&dst_path, metadata.is_dir());
+        let Some(free) = copy_candidates(&dst_path, metadata.is_dir())
+            .take_while(|_| !control.is_cancelled())
+            .find(|candidate| candidate.symlink_metadata().is_err())
+        else {
+            return Ok(Vec::new());
+        };
+        dst_path = free;
     }
 
+    if control.is_cancelled() {
+        return Ok(Vec::new());
+    }
     if metadata.file_type().is_symlink() {
         let target = fs::read_link(src_root).await?;
+        if control.is_cancelled() {
+            return Ok(Vec::new());
+        }
         let target_is_dir = fs::metadata(src_root)
             .await
             .map(|metadata| metadata.is_dir())
@@ -160,16 +187,20 @@ pub async fn collect_files(
     let mut current_level: Vec<(PathBuf, PathBuf)> =
         vec![(src_root.to_path_buf(), initial_dst)];
 
-    while !current_level.is_empty() {
+    while !current_level.is_empty() && !control.is_cancelled() {
         // Read every directory at this level concurrently.
         let level_results: Vec<DirContents> = stream::iter(current_level)
-            .map(|(src, dst)| read_dir_contents(src, dst))
+            .take_while(|_| std::future::ready(!control.is_cancelled()))
+            .map(|(src, dst)| read_dir_contents(src, dst, control))
             .buffer_unordered(concurrency)
             .collect()
             .await;
 
         let mut next_level = Vec::new();
         for contents in level_results {
+            if control.is_cancelled() {
+                return Ok(Vec::new());
+            }
             result.extend(contents.items);
             next_level.extend(contents.subdirs);
         }
@@ -177,6 +208,9 @@ pub async fn collect_files(
         current_level = next_level;
     }
 
+    if control.is_cancelled() {
+        result.clear();
+    }
     Ok(result)
 }
 
@@ -237,9 +271,16 @@ struct DirContents {
 }
 
 /// Read one directory, mapping each entry's source path to its destination.
-async fn read_dir_contents(src: PathBuf, dst: PathBuf) -> DirContents {
+async fn read_dir_contents(
+    src: PathBuf,
+    dst: PathBuf,
+    control: &CopyController,
+) -> DirContents {
     let mut items = Vec::new();
     let mut subdirs = Vec::new();
+    if control.is_cancelled() {
+        return DirContents { items, subdirs };
+    }
     let mut dir = match fs::read_dir(&src).await {
         Ok(dir) => dir,
         Err(error) => {
@@ -253,7 +294,7 @@ async fn read_dir_contents(src: PathBuf, dst: PathBuf) -> DirContents {
         },
     };
 
-    loop {
+    while !control.is_cancelled() {
         let entry = match dir.next_entry().await {
             Ok(Some(entry)) => entry,
             Ok(None) => break,
@@ -268,6 +309,9 @@ async fn read_dir_contents(src: PathBuf, dst: PathBuf) -> DirContents {
             },
         };
 
+        if control.is_cancelled() {
+            break;
+        }
         let entry_path = entry.path();
         let file_type = match entry.file_type().await {
             Ok(ft) => ft,
@@ -282,6 +326,9 @@ async fn read_dir_contents(src: PathBuf, dst: PathBuf) -> DirContents {
             },
         };
 
+        if control.is_cancelled() {
+            break;
+        }
         let Some(name) = entry_path.file_name() else {
             continue;
         };
@@ -351,6 +398,22 @@ pub async fn precreate_directories(items: &[CopyItem]) -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn cancellation_during_read_dir_does_not_queue_children() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().to_owned();
+        for i in 0..128 {
+            std::fs::create_dir(root.join(i.to_string())).unwrap();
+        }
+        let controller = CopyController::new();
+        let (contents, ()) = tokio::join!(biased;
+            read_dir_contents(root.clone(), root.join("out"), &controller),
+            async { controller.cancel() }
+        );
+        assert!(contents.subdirs.is_empty());
+        assert!(contents.items.is_empty());
+    }
 
     #[tokio::test]
     async fn pasting_a_file_into_its_own_folder_renames_instead_of_overwriting()
