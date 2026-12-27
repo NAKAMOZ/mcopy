@@ -4,9 +4,9 @@
 
 | Alan | Güncel durum |
 | --- | --- |
-| Son tamamlanan iş | H06 · Klasör çakışmasında sağlam dosyaları kopyalamaya devam et |
-| Üzerinde çalışılan görev | H07 |
-| Sıradaki adım | **H07** · Salt okunur dosyalarda üstveri sırasını düzelt. |
+| Son tamamlanan iş | H07 · Salt okunur büyük dosyalarda değişiklik zamanını koru |
+| Üzerinde çalışılan görev | H08 |
+| Sıradaki adım | **H08** · Silme ve tüketme hatalarını bildir, menü durumunu doğrula. |
 | Engel veya bekleyen karar | H05 · Gerçek bir test paylaşımında çift yönlü kopyalama bekleniyor. |
 
 Sürüm numaraları önerilen çalışma sırasını gösterir. Önce doğrulanan hataları ele al. Sonraki aşamalarda ölçümlere ve test sonuçlarına göre öncelikleri güncelle.
@@ -71,10 +71,10 @@ Sürüm numaraları önerilen çalışma sırasını gösterir. Önce doğrulana
   - [x] `overwrite` ve `ask` için tür değişiminde uygulanacak davranışı belirle ve belgele. Açık karar olmadan mevcut klasörü veya dosyayı silme.
   - [x] **Kabul** — Çakışmayan `sibling.txt` kopyalanıyor. Her seçenek için hedef içeriği ve H02 sonuç sayıları kararlaştırılan davranışla eşleşiyor.
 
-- [ ] **H07 · Orta · Salt okunur büyük dosyalarda değişiklik zamanını koru** · [Dosya yazma](src/copy/mod.rs)
-  - [ ] Aynı eski zaman damgasıyla 1 KiB ve 4 MiB boyutlarında salt okunur iki dosya kopyalayan Windows testi yaz.
-  - [ ] Açık dosya üzerinden önce değişiklik zamanını, ardından izinleri uygula. Üstveri yazılamadığında kullanıcıya nasıl bildirileceğini belirle.
-  - [ ] **Kabul** — 4 MiB eşiğinin bir bayt altında, tam eşikte ve bir bayt üstünde içerik, değişiklik zamanı ve salt okunur özniteliği korunuyor.
+- [x] **H07 · Orta · Salt okunur büyük dosyalarda değişiklik zamanını koru** · [Dosya yazma](src/copy/mod.rs)
+  - [x] Aynı eski zaman damgasıyla 1 KiB ve 4 MiB boyutlarında salt okunur iki dosya kopyalayan Windows testi yaz.
+  - [x] Açık dosya üzerinden önce değişiklik zamanını, ardından izinleri uygula. Üstveri yazılamadığında kullanıcıya nasıl bildirileceğini belirle.
+  - [x] **Kabul** — 4 MiB eşiğinin bir bayt altında, tam eşikte ve bir bayt üstünde içerik, değişiklik zamanı ve salt okunur özniteliği korunuyor.
 
 - [ ] **H08 · Orta · Silinemeyen pano kaydını temizlenmiş gösterme** · [Depo](src/clipboard/state.rs) · [Pano komutları](src/clipboard/mod.rs)
   - [ ] Geçici depoda `payload.v3` dosyasını silmeye izin vermeyen bir tanıtıcıyla açık tut. `clear` ve `consume` sonuçlarını sına.
@@ -240,6 +240,7 @@ Yeni kayıtları en üste ekle. Tarih veya commit, görev kimliği, doğrulama s
 
 | Tarih veya commit | Görev | Yapılan ve doğrulanan | Sonraki adım veya engel |
 | --- | --- | --- | --- |
+| 2026-12-27 | H07 | Yeni sınır testi önce tam 4 MiB dosyada başarısız oldu. Açık dosyada tarih izinlerden önce uygulanınca 7 motor testi geçti. Üstveri uyarıları günlüğe yazılıyor. | H08 · Silme ve tüketme hatalarını bildir, menü durumunu doğrula. |
 | 2026-12-27 | H06 | 176 test geçti. İki ek uç durum eklendikten sonra 10 CLI ve çakışma testi de geçti. Her iki yönde dosya ve klasör çakışmalarında atlama, yeni ad ve güvenli ret doğrulandı. H01 için nokta ve üst dizin örtüşmesi de sınandı. H05’in gerçek paylaşım testi kullanıcı isteğiyle ertelendi. | H07 · Salt okunur dosyalarda üstveri sırasını düzelt. |
 | 2026-12-27 | H05 | 179 test geçti. UNC, sürücü kökü ve uzun yol kayıtları korundu. Gerçek ağ paylaşımı bağlı olmadığı için `MCOPY_TEST_SHARE` kullanan `unc_copy_round_trip` testi beklemede. | H06 · Tür çakışmalarını ilgili alt ağaca sınırla. |
 | 2026-12-27 | H04 | 172 test geçti. Ayrı işlemdeki 3.700 saniye yaşlandırılan kilit ikinci ve üçüncü girişleri engelledi. Normal ve zorla kapanışta kilit serbest kaldı. Unix kilidi yerel olarak çalıştırılmadı. | H05 · UNC yollarını koru ve pano kayıtlarını sına. |

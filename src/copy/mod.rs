@@ -337,12 +337,7 @@ async fn write_new(
             let mut output = std::fs::File::create_new(&dst)?;
             match std::io::copy(&mut input, &mut output) {
                 Ok(bytes) => {
-                    if let Ok(meta) = input.metadata() {
-                        if let Ok(time) = meta.modified() {
-                            let _ = output.set_modified(time);
-                        }
-                        let _ = output.set_permissions(meta.permissions());
-                    }
+                    preserve_metadata(&output, input.metadata(), &dst);
                     Ok(ItemOutcome::Copied(bytes))
                 },
                 Err(error) => {
@@ -355,7 +350,7 @@ async fn write_new(
         .await?;
     }
     let mut src = fs::File::open(&item.src).await?;
-    let src_meta = src.metadata().await.ok();
+    let src_meta = src.metadata().await;
     let dst = fs::OpenOptions::new()
         .write(true)
         .create_new(true)
@@ -370,7 +365,7 @@ async fn write_new(
 async fn copy_file_chunked(
     src: &mut fs::File,
     mut dst: fs::File,
-    src_meta: Option<std::fs::Metadata>,
+    src_meta: std::io::Result<std::fs::Metadata>,
     dst_path: &Path,
     control: &CopyController,
     on_chunk: &(dyn Fn(u64) + Sync),
@@ -420,27 +415,50 @@ async fn copy_file_chunked(
         return ItemOutcome::Failed(CopyErrorKind::classify(&e), e.to_string());
     }
 
-    drop(dst);
-
-    if let Some(meta) = src_meta {
-        let _ = fs::set_permissions(dst_path, meta.permissions()).await;
-        if let Ok(modified) = meta.modified() {
-            set_file_modified(dst_path, modified);
-        }
+    let output = dst.into_std().await;
+    let path = dst_path.to_owned();
+    if let Err(error) = tokio::task::spawn_blocking(move || {
+        preserve_metadata(&output, src_meta, &path);
+    })
+    .await
+    {
+        return failed(error.into());
     }
 
     // Return any leftover bytes not yet emitted via `on_chunk`.
     ItemOutcome::Copied(pending_report)
 }
 
-fn set_file_modified(path: &Path, modified: std::time::SystemTime) {
-    #[cfg(unix)]
-    let opened = std::fs::File::open(path);
-    #[cfg(not(unix))]
-    let opened = std::fs::OpenOptions::new().write(true).open(path);
-
-    if let Ok(file) = opened {
-        let _ = file.set_modified(modified);
+/// Keep the writable handle until both operations finish. Reopening the path
+/// after setting read-only permissions can fail even for the creating user.
+fn preserve_metadata(
+    output: &std::fs::File,
+    metadata: std::io::Result<std::fs::Metadata>,
+    path: &Path,
+) {
+    let meta = match metadata {
+        Ok(meta) => meta,
+        Err(error) => {
+            log_warn!(
+                "could not read source metadata for {}: {error}",
+                path.display()
+            );
+            return;
+        },
+    };
+    if let Err(error) =
+        meta.modified().and_then(|time| output.set_modified(time))
+    {
+        log_warn!(
+            "could not preserve modification time for {}: {error}",
+            path.display()
+        );
+    }
+    if let Err(error) = output.set_permissions(meta.permissions()) {
+        log_warn!(
+            "could not preserve permissions for {}: {error}",
+            path.display()
+        );
     }
 }
 
@@ -472,6 +490,48 @@ async fn create_symlink(
 mod tests {
     use super::*;
     use std::time::{Duration, UNIX_EPOCH};
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn readonly_files_keep_contents_and_mtime_across_the_chunk_threshold()
+    {
+        let dir = tempfile::tempdir().unwrap();
+        let output = dir.path().join("out");
+        std::fs::create_dir(&output).unwrap();
+        let past = UNIX_EPOCH + Duration::from_secs(1_600_000_000);
+        for size in [
+            1024,
+            CHUNKED_COPY_THRESHOLD - 1,
+            CHUNKED_COPY_THRESHOLD,
+            CHUNKED_COPY_THRESHOLD + 1,
+        ] {
+            let name = format!("file-{size}.bin");
+            let source = dir.path().join(&name);
+            let destination = output.join(&name);
+            let data = vec![0x5a; size as usize];
+            std::fs::write(&source, &data).unwrap();
+            let original = source.metadata().unwrap().permissions();
+            let mut readonly = original.clone();
+            readonly.set_readonly(true);
+            let file =
+                std::fs::File::options().write(true).open(&source).unwrap();
+            file.set_modified(past).unwrap();
+            file.set_permissions(readonly).unwrap();
+            drop(file);
+
+            let items = collect_files(&source, &output).await.unwrap();
+            let summary = copy_files_with_progress(items, 1, None, None)
+                .await
+                .unwrap();
+            assert!(summary.succeeded());
+            let meta = destination.metadata().unwrap();
+            std::fs::set_permissions(&source, original.clone()).unwrap();
+            std::fs::set_permissions(&destination, original).unwrap();
+            assert!(meta.permissions().readonly(), "size {size}");
+            assert_eq!(meta.modified().unwrap(), past, "size {size}");
+            assert_eq!(std::fs::read(destination).unwrap(), data);
+        }
+    }
 
     #[tokio::test]
     async fn copy_preserves_modification_time() {

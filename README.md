@@ -172,6 +172,9 @@ copies keep the previous overwrite default.
 A successful copy exits with code `0`, including items intentionally skipped
 by the conflict policy. A refusal, cancellation or failed item returns a
 nonzero code, including with `--no-progress`. Other readable items still copy.
+A completed data transfer preserves file modification times and permissions
+where the destination supports them. Metadata warnings go to the log and do
+not change the copy exit code.
 A partial paste keeps the selection available for retry. Both commands reject
 a destination inside a source directory before creating it.
 
