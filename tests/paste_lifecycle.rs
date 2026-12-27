@@ -230,16 +230,16 @@ fn a_second_paste_is_refused_while_one_is_running() {
     let source = workspace.file("src/a.txt", "a");
     workspace.store.store(&[source]).expect("store");
 
-    let first = workspace.store.try_lock_paste();
+    let first = workspace.store.try_lock_paste().unwrap();
     assert!(first.is_some(), "the first paste acquires the lock");
     assert!(
-        workspace.store.try_lock_paste().is_none(),
+        workspace.store.try_lock_paste().unwrap().is_none(),
         "a duplicate paste must be refused rather than racing"
     );
 
     drop(first);
     assert!(
-        workspace.store.try_lock_paste().is_some(),
+        workspace.store.try_lock_paste().unwrap().is_some(),
         "the lock is released when the paste finishes"
     );
 }
@@ -325,7 +325,7 @@ async fn paste_preserves_items_appended_after_the_snapshot() {
         let target = w.dir("out");
         let controller = CopyController::new();
         w.store.store(std::slice::from_ref(&a)).unwrap();
-        let _lock = w.store.try_lock_paste().unwrap();
+        let _lock = w.store.try_lock_paste().unwrap().unwrap();
         let snapshot = w.store.load();
         let appended = w
             .store

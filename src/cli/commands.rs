@@ -530,7 +530,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let store = clipboard::ClipboardStore::at(dir.path().to_owned());
         let other = clipboard::ClipboardStore::at(dir.path().to_owned());
-        let _paste = store.try_lock_paste().unwrap();
+        let _paste = store.try_lock_paste().unwrap().unwrap();
         let first = store.try_lock_copy_notice().unwrap().unwrap();
         assert!(other.try_lock_copy_notice().unwrap().is_none());
         drop(first);

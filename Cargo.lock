@@ -3281,6 +3281,7 @@ dependencies = [
  "is_elevated",
  "num_cpus",
  "reqwest",
+ "rustix 1.1.4",
  "semver",
  "serde",
  "serde_json",

@@ -31,6 +31,7 @@ pub enum PasteRefusal {
     NothingToPaste,
     /// Another paste is already running.
     AlreadyRunning,
+    LockFailed,
 }
 
 impl PasteRefusal {
@@ -38,6 +39,9 @@ impl PasteRefusal {
         match self {
             Self::NothingToPaste => {
                 "Nothing to paste. Use \"Copy with mcopy\" first."
+            },
+            Self::LockFailed => {
+                "Cannot open the paste lock. Check the mcopy data folder permissions."
             },
             Self::AlreadyRunning => {
                 "A paste is already in progress. Wait for it to finish."
@@ -149,7 +153,11 @@ fn publish(state: &ClipboardState) {
 pub fn begin_paste() -> Result<(ClipboardState, PasteLock), PasteRefusal> {
     let store = ClipboardStore::new();
 
-    let Some(lock) = store.try_lock_paste() else {
+    let Some(lock) = store.try_lock_paste().map_err(|error| {
+        log_warn!("could not open the paste lock: {error}");
+        PasteRefusal::LockFailed
+    })?
+    else {
         return Err(PasteRefusal::AlreadyRunning);
     };
 
@@ -243,9 +251,11 @@ mod tests {
 
     #[test]
     fn every_refusal_explains_itself() {
-        for refusal in
-            [PasteRefusal::NothingToPaste, PasteRefusal::AlreadyRunning]
-        {
+        for refusal in [
+            PasteRefusal::NothingToPaste,
+            PasteRefusal::AlreadyRunning,
+            PasteRefusal::LockFailed,
+        ] {
             assert!(!refusal.message().is_empty());
         }
         assert!(

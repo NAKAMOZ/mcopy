@@ -4,9 +4,9 @@
 
 | Alan | Güncel durum |
 | --- | --- |
-| Son tamamlanan iş | H03 · Yapıştırma sırasında eklenen öğeleri koru |
-| Üzerinde çalışılan görev | H04 |
-| Sıradaki adım | **H04** · Uzun işlemler için işletim sistemi kilidi ve iki süreçli test ekle. |
+| Son tamamlanan iş | H04 · Uzun kopyalamalarda tek yapıştırma kilidini koru |
+| Üzerinde çalışılan görev | H05 |
+| Sıradaki adım | **H05** · UNC yollarını koru ve pano kayıtlarını sına. |
 | Engel veya bekleyen karar | Yok |
 
 Sürüm numaraları önerilen çalışma sırasını gösterir. Önce doğrulanan hataları ele al. Sonraki aşamalarda ölçümlere ve test sonuçlarına göre öncelikleri güncelle.
@@ -52,11 +52,11 @@ Sürüm numaraları önerilen çalışma sırasını gösterir. Önce doğrulana
   - [x] Başlangıçta işleme alınan seçimi sabitle. `consume` sırasında kilit altında yalnızca bu seçimi tüket. Sonradan gelen eklemeleri ve tamamen yeni bir oturumu koru.
   - [x] **Kabul** — İlk işlem yalnızca A’yı kopyalıyor. Başarıdan sonra yalnızca B hazır kalıyor. İptal veya hata durumunda iki öğe de korunuyor. Bağımsız yeni seçim eski işlem tarafından silinmiyor.
 
-- [ ] **H04 · Yüksek · Uzun kopyalamalarda tek yapıştırma kilidini koru** · [Kilit yönetimi](src/clipboard/state.rs)
-  - [ ] İlk işlem kilidi tutarken testte kilit dosyasını 3.700 saniye yaşlandır. İkinci sürecin aynı anda kilit alabildiğini göster.
-  - [ ] Kilidi açık dosya tanıtıcısıyla işlem boyunca tut. Süreç kapandığında işletim sisteminin kilidi bırakmasını sağla. Eski bir kilit sahibinin sonraki sahibin kilidini kaldırmasını engelle.
-  - [ ] Aynı kilit yardımcısını kullanan pano yazma ve hata penceresi işlemlerinin birbirinden bağımsız kaldığını doğrula. Kilit alma hatalarını “başka işlem çalışıyor” durumundan ayır.
-  - [ ] **Kabul** — İlk işlem canlıyken ikinci süreç bekletiliyor veya reddediliyor. Normal kapanma ve beklenmedik sonlanma sonrasında yeni işlem kilidi alabiliyor. Üçüncü süreç aktif kilidi aşamıyor.
+- [x] **H04 · Yüksek · Uzun kopyalamalarda tek yapıştırma kilidini koru** · [Kilit yönetimi](src/clipboard/state.rs)
+  - [x] İlk işlem kilidi tutarken testte kilit dosyasını 3.700 saniye yaşlandır. İkinci sürecin aynı anda kilit alabildiğini göster.
+  - [x] Kilidi açık dosya tanıtıcısıyla işlem boyunca tut. Süreç kapandığında işletim sisteminin kilidi bırakmasını sağla. Eski bir kilit sahibinin sonraki sahibin kilidini kaldırmasını engelle.
+  - [x] Aynı kilit yardımcısını kullanan pano yazma ve hata penceresi işlemlerinin birbirinden bağımsız kaldığını doğrula. Kilit alma hatalarını “başka işlem çalışıyor” durumundan ayır.
+  - [x] **Kabul** — İlk işlem canlıyken ikinci süreç bekletiliyor veya reddediliyor. Normal kapanma ve beklenmedik sonlanma sonrasında yeni işlem kilidi alabiliyor. Üçüncü süreç aktif kilidi aşamıyor.
 
 - [ ] **H05 · Yüksek · Windows ağ yollarını mutlak tut** · [Yol işlemleri](src/util/path.rs) · [Pano kaydı](src/clipboard/state.rs)
   - [ ] `\\?\UNC\server\share\dir` girdisinin `UNC\server\share\dir` biçiminde göreli yola dönüştüğünü birim testine ekle.
@@ -240,6 +240,7 @@ Yeni kayıtları en üste ekle. Tarih veya commit, görev kimliği, doğrulama s
 
 | Tarih veya commit | Görev | Yapılan ve doğrulanan | Sonraki adım veya engel |
 | --- | --- | --- | --- |
+| 2026-12-27 | H04 | 172 test geçti. Ayrı işlemdeki 3.700 saniye yaşlandırılan kilit ikinci ve üçüncü girişleri engelledi. Normal ve zorla kapanışta kilit serbest kaldı. Unix kilidi yerel olarak çalıştırılmadı. | H05 · UNC yollarını koru ve pano kayıtlarını sına. |
 | 2026-12-27 | H03 | Seçim işlem başında sabitlendi. 151 kitaplık ve 12 yapıştırma testi geçti. Sonradan eklenen B başarıda kaldı. İptal ve hatada A ve B birlikte korundu. | H04 · Uzun işlemler için işletim sistemi kilidi ve iki süreçli test ekle. |
 | 2026-12-27 | H02 | İki CLI regresyonu önce sıfır koduyla hatalı sonuç verdi. Düzeltme sonrası 173 test geçti. Kilitli dosya, tür çakışması, pencere durumu ve kısmi hata kapsandı. | H03 · Yapıştırmaya sonradan eklenen öğeleri koru. |
 | 2026-12-27 | H01 | Regresyon testi önce özgün içeriğin değiştiğini gösterdi. Ortak doğrulamadan sonra Windows’ta 150 kitaplık, 7 komut ve 2 CLI testi geçti. Unix bağlantı testi CI’da çalışacak. | H02 · Kısmi hataları motor sonucuna ve çıkış koduna taşı. |

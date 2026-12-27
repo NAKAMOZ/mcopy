@@ -37,13 +37,6 @@ use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 /// arriving inside this window joins the same session.
 pub const SESSION_WINDOW: Duration = Duration::from_secs(2);
 
-/// A stale paste lock older than this is assumed to belong to a process that
-/// died without cleaning up.
-const LOCK_STALE_AFTER: Duration = Duration::from_secs(60 * 60);
-
-/// A state mutation lock older than this belonged to a crashed copy/paste
-/// process; normal state reads/writes finish in a few milliseconds.
-const STATE_LOCK_STALE_AFTER: Duration = Duration::from_secs(10);
 // A burst of selections queues behind one durable write per item.
 const STATE_LOCK_TIMEOUT: Duration = Duration::from_secs(5);
 const STATE_LOCK_RETRY_DELAY: Duration = Duration::from_millis(5);
@@ -441,7 +434,7 @@ impl ClipboardStore {
     }
 
     fn try_lock_state(&self) -> std::io::Result<Option<PasteLock>> {
-        self.try_lock(self.state_lock_path(), STATE_LOCK_STALE_AFTER)
+        self.try_lock(self.state_lock_path())
     }
 
     fn acquire_state_lock(&self) -> anyhow::Result<PasteLock> {
@@ -450,11 +443,6 @@ impl ClipboardStore {
             match self.try_lock_state() {
                 Ok(Some(lock)) => return Ok(lock),
                 Ok(None) => {},
-                // A Windows file pending deletion can briefly deny CREATE_NEW.
-                #[cfg(windows)]
-                Err(e)
-                    if e.kind() == std::io::ErrorKind::PermissionDenied
-                        && started.elapsed() < STATE_LOCK_TIMEOUT => {},
                 Err(e) => return Err(e.into()),
             }
             if started.elapsed() >= STATE_LOCK_TIMEOUT {
@@ -471,72 +459,63 @@ impl ClipboardStore {
     ///
     /// Returns `None` when another paste already holds it. Prevents two
     /// right-click Paste invocations from racing into the same destination.
-    pub fn try_lock_paste(&self) -> Option<PasteLock> {
-        self.try_lock(self.lock_path(), LOCK_STALE_AFTER)
-            .ok()
-            .flatten()
+    pub fn try_lock_paste(&self) -> std::io::Result<Option<PasteLock>> {
+        self.try_lock(self.lock_path())
     }
 
     /// Classic Explorer invokes one process per item. Share one error window
     /// across that selection, independently of any paste in progress.
     pub fn try_lock_copy_notice(&self) -> std::io::Result<Option<PasteLock>> {
-        self.try_lock(self.dir.join("copy-notice.lock"), LOCK_STALE_AFTER)
+        self.try_lock(self.dir.join("copy-notice.lock"))
     }
 
-    fn try_lock(
-        &self,
-        path: PathBuf,
-        stale_after: Duration,
-    ) -> std::io::Result<Option<PasteLock>> {
-        if let Some(age) = lock_age(&path)
-            && age > stale_after
-        {
-            log_warn!("reclaiming stale lock {}", path.display());
-            let _ = std::fs::remove_file(&path);
-        }
-
+    // The file stays in place. Unlinking it would let another process lock a
+    // different inode while a previous handle is still alive.
+    fn try_lock(&self, path: PathBuf) -> std::io::Result<Option<PasteLock>> {
         let mut options = OpenOptions::new();
-        // `create_new` is the atomic test-and-set: exactly one caller can win,
-        // even across processes.
-        options.write(true).create_new(true);
+        options.read(true).write(true).create(true).truncate(false);
         #[cfg(unix)]
         options.mode(0o600);
-
-        match options.open(&path) {
-            Ok(mut file) => {
-                let _ = write!(file, "{}", std::process::id());
-                Ok(Some(PasteLock { path }))
-            },
-            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
-                Ok(None)
-            },
-            Err(error) => Err(error),
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            options.share_mode(0);
         }
-    }
-}
 
-/// Age of the lock file, or `None` if there is no lock.
-fn lock_age(path: &Path) -> Option<Duration> {
-    let modified = std::fs::metadata(path).ok()?.modified().ok()?;
-    // A lock whose timestamp is in the future (clock step) is treated as fresh
-    // rather than stale, which errs toward refusing a concurrent paste.
-    modified.elapsed().ok()
+        let file = match options.open(path) {
+            Ok(file) => file,
+            #[cfg(windows)]
+            Err(error)
+                if error.raw_os_error()
+                    == Some(
+                        windows_sys::Win32::Foundation::ERROR_SHARING_VIOLATION
+                            as i32,
+                    ) =>
+            {
+                return Ok(None);
+            },
+            Err(error) => return Err(error),
+        };
+        #[cfg(unix)]
+        {
+            use rustix::fs::{FlockOperation, flock};
+            match flock(&file, FlockOperation::NonBlockingLockExclusive) {
+                Ok(()) => {},
+                Err(rustix::io::Errno::WOULDBLOCK) => return Ok(None),
+                Err(error) => return Err(error.into()),
+            }
+        }
+        Ok(Some(PasteLock { _file: file }))
+    }
 }
 
 fn fs_remove(path: &Path) -> bool {
     std::fs::remove_file(path).is_ok()
 }
 
-/// RAII guard releasing the paste lock on drop, including on panic or on an
-/// early `?` return.
+/// Closing this handle releases the lock even when the process exits abruptly.
 pub struct PasteLock {
-    path: PathBuf,
-}
-
-impl Drop for PasteLock {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.path);
-    }
+    _file: std::fs::File,
 }
 
 #[cfg(windows)]
@@ -903,19 +882,79 @@ mod tests {
     }
 
     #[test]
+    fn paste_lock_survives_age_and_releases_on_process_exit() {
+        use std::io::{BufRead, BufReader};
+        use std::process::{Command, Stdio};
+
+        // Run only this test in a child process. Closing stdin asks it to
+        // finish normally, killing it exercises OS cleanup without Drop.
+        const CHILD_DIR: &str = "MCOPY_TEST_LOCK_CHILD_DIR";
+        if let Some(root) = std::env::var_os(CHILD_DIR) {
+            let store = ClipboardStore::at(root.into());
+            let lock = store.try_lock_paste().unwrap().unwrap();
+            lock._file
+                .set_modified(SystemTime::now() - Duration::from_secs(3700))
+                .unwrap();
+            println!("lock-ready");
+            std::io::stdin().read_line(&mut String::new()).unwrap();
+            return;
+        }
+
+        let fixture = fixture();
+        for abrupt in [false, true] {
+            let mut child = Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "clipboard::state::tests::paste_lock_survives_age_and_releases_on_process_exit", "--nocapture"])
+                .env(CHILD_DIR, &fixture.store.dir)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .spawn().unwrap();
+            let mut output = BufReader::new(child.stdout.take().unwrap());
+            let mut line = String::new();
+            while !line.contains("lock-ready") {
+                line.clear();
+                assert_ne!(
+                    output.read_line(&mut line).unwrap(),
+                    0,
+                    "child failed to acquire the lock"
+                );
+            }
+            for _ in 0..2 {
+                assert!(fixture.store.try_lock_paste().unwrap().is_none());
+            }
+            let _notice =
+                fixture.store.try_lock_copy_notice().unwrap().unwrap();
+            let _state = fixture.store.acquire_state_lock().unwrap();
+            if abrupt {
+                child.kill().unwrap();
+            }
+            let status = child.wait().unwrap();
+            assert_eq!(status.success(), !abrupt);
+            let _next = fixture.store.try_lock_paste().unwrap().unwrap();
+            assert!(fixture.store.try_lock_paste().unwrap().is_none());
+        }
+    }
+
+    #[test]
+    fn lock_io_errors_are_not_contention() {
+        let fixture = fixture();
+        std::fs::create_dir(fixture.store.lock_path()).unwrap();
+        assert!(fixture.store.try_lock_paste().is_err());
+    }
+
+    #[test]
     fn the_paste_lock_admits_one_holder() {
         let fixture = fixture();
 
-        let first = fixture.store.try_lock_paste();
+        let first = fixture.store.try_lock_paste().unwrap();
         assert!(first.is_some(), "the first paste should acquire the lock");
         assert!(
-            fixture.store.try_lock_paste().is_none(),
+            fixture.store.try_lock_paste().unwrap().is_none(),
             "a concurrent paste must be rejected"
         );
 
         drop(first);
         assert!(
-            fixture.store.try_lock_paste().is_some(),
+            fixture.store.try_lock_paste().unwrap().is_some(),
             "the lock must be released when the guard drops"
         );
     }
@@ -925,13 +964,13 @@ mod tests {
         let fixture = fixture();
         let result =
             std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                let _guard = fixture.store.try_lock_paste().unwrap();
+                let _guard = fixture.store.try_lock_paste().unwrap().unwrap();
                 panic!("simulated failure during paste");
             }));
 
         assert!(result.is_err());
         assert!(
-            fixture.store.try_lock_paste().is_some(),
+            fixture.store.try_lock_paste().unwrap().is_some(),
             "a panicking paste must not wedge the lock forever"
         );
     }
