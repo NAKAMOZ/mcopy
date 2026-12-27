@@ -191,7 +191,7 @@ mcopy photos backup --on-conflict skip --no-progress
    copy plan.
 4. Parent folders are prepared before their children, resolving type conflicts.
 5. The queue copies independent files concurrently.
-6. On success the copy session is consumed and the Paste entries hide again.
+6. On success only the pasted items are removed from the selection.
 
 ### Copy state
 
@@ -204,8 +204,11 @@ selection belongs to a live process and would vanish the moment the short-lived
 The session is validated every time it is read, so sources deleted since the copy
 are dropped automatically — and if none survive, the Paste entries hide.
 
-A session is consumed only by a paste that fully succeeds. Cancelled, failed and
-partially failed pastes keep it, so you can simply try again.
+Cancelled or incomplete pastes keep the selection for retry. Items added during
+a paste stay available even when that paste succeeds. If a transfer finishes but
+the selection cannot be cleared, the window reports the cleanup error and the
+command exits with a nonzero code. The Paste entries stay visible while a
+selection remains. Use `mcopy clear` to retry cleanup without copying again.
 
 Concurrent pastes are prevented by a lock: a second paste started while one is
 running is refused rather than allowed to race into the same folder.

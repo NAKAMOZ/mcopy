@@ -239,20 +239,34 @@ pub async fn run_paste(
         }
         .await;
 
-        match &result {
-            Ok(summary) => progress_clone.finish(*summary),
+        match result {
+            Ok(summary) => {
+                let settled = clipboard::finish_paste(&selection, summary);
+                // Report cleanup errors while the progress window is still open.
+                match &settled {
+                    Err(error) if summary.succeeded() => {
+                        let message = format!(
+                            "Transfer complete, but the selection could not be cleared. {error}"
+                        );
+                        log_error!("{message}");
+                        progress_clone.fail(message.clone());
+                        anyhow::bail!(message);
+                    },
+                    _ => progress_clone.finish(summary),
+                }
+                settled
+            },
             Err(error) => {
                 log_error!("paste failed: {error}");
                 progress_clone.fail(error.to_string());
+                Err(error)
             },
         }
-        (selection, result)
     });
 
     ui::show_progress_window(progress, controller, conflict_rx);
 
-    let (selection, result) = copy_task.await?;
-    clipboard::finish_paste(&selection, result?)
+    copy_task.await?
 }
 
 /// Reject a destination before any work starts.

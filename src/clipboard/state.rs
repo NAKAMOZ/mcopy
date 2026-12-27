@@ -221,7 +221,7 @@ impl ClipboardStore {
 
         let Some(record) = PayloadRecord::parse(&raw) else {
             log_warn!("clipboard payload was unreadable; discarding it");
-            self.clear_with_lock_policy(can_clear_under_lock);
+            self.discard_if_unchanged(&raw, can_clear_under_lock);
             return ClipboardState::Empty;
         };
 
@@ -242,7 +242,7 @@ impl ClipboardStore {
         if items.is_empty() {
             // Every source is gone: there is nothing to paste, and leaving the
             // file behind would keep the Paste verb visible for nothing.
-            self.clear_with_lock_policy(can_clear_under_lock);
+            self.discard_if_unchanged(&raw, can_clear_under_lock);
             return ClipboardState::Empty;
         }
 
@@ -371,23 +371,43 @@ impl ClipboardStore {
     /// Drop the state only after outstanding writes have completed.
     pub fn clear(&self) -> anyhow::Result<()> {
         let _lock = self.acquire_state_lock()?;
-        self.clear_unlocked();
+        self.clear_unlocked()
+    }
+
+    /// Preserve the Paste verb when the selection is temporarily locked.
+    pub(super) fn has_payload(&self) -> bool {
+        self.payload_path().try_exists().unwrap_or(true)
+    }
+
+    fn clear_unlocked(&self) -> anyhow::Result<()> {
+        match std::fs::remove_file(self.payload_path()) {
+            Ok(()) => log_debug!("cleared the clipboard payload"),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {},
+            Err(error) => anyhow::bail!(
+                "could not clear the clipboard selection: {error}"
+            ),
+        }
         Ok(())
     }
 
-    fn clear_unlocked(&self) {
-        if fs_remove(&self.payload_path()) {
-            log_debug!("cleared the clipboard payload");
-        }
-    }
-
-    fn clear_with_lock_policy(&self, acquire_lock: bool) {
-        if acquire_lock {
-            if let Ok(Some(_lock)) = self.try_lock_state() {
-                self.clear_unlocked();
+    // An unlocked reader might have observed an obsolete record. Never
+    // discard a selection written between that read and acquiring the lock.
+    fn discard_if_unchanged(&self, raw: &str, acquire_lock: bool) {
+        let _lock = if acquire_lock {
+            match self.try_lock_state() {
+                Ok(Some(lock)) => Some(lock),
+                _ => return,
             }
         } else {
-            self.clear_unlocked();
+            None // append already holds the state lock
+        };
+        if std::fs::read_to_string(self.payload_path()).as_deref().ok()
+            != Some(raw)
+        {
+            return;
+        }
+        if let Err(error) = self.clear_unlocked() {
+            log_warn!("{error}");
         }
     }
 
@@ -395,28 +415,31 @@ impl ClipboardStore {
     /// session id without ever having participated in this copy.
     pub fn consume(&self, pasted: &ClipboardState) -> anyhow::Result<()> {
         let _lock = self.acquire_state_lock()?;
-        if let ClipboardState::Copied {
-            mut items,
-            session,
-            created,
-        } = self.load_inner(false)
-        {
-            if Some(session) != pasted.session() {
-                log_info!(
-                    "a newer copy replaced the pasted session; keeping it"
-                );
+        // Read the stored selection directly. A read error is not an empty
+        // selection, and late additions must survive even if now offline.
+        let raw = match std::fs::read_to_string(self.payload_path()) {
+            Ok(raw) => raw,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
                 return Ok(());
-            }
+            },
+            Err(error) => return Err(error.into()),
+        };
+        let mut record = PayloadRecord::parse(&raw).ok_or_else(|| {
+            anyhow::anyhow!("could not read the clipboard selection")
+        })?;
+        if Some(record.session) != pasted.session() {
+            log_info!("a newer copy replaced the pasted session; keeping it");
+            return Ok(());
+        }
 
-            let consumed: std::collections::HashSet<_> =
-                pasted.items().iter().collect();
-            items.retain(|item| !consumed.contains(item));
-            if items.is_empty() {
-                self.clear_unlocked();
-                log_info!("copy state consumed after a successful paste");
-            } else {
-                self.write_state(&items, session, created)?;
-            }
+        let consumed: std::collections::HashSet<_> =
+            pasted.items().iter().collect();
+        record.items.retain(|item| !consumed.contains(item));
+        if record.items.is_empty() {
+            self.clear_unlocked()?;
+            log_info!("copy state consumed after a successful paste");
+        } else {
+            self.write_state(&record.items, record.session, record.created)?;
         }
         Ok(())
     }
@@ -730,7 +753,61 @@ mod tests {
         assert_eq!(fixture.store.load(), ClipboardState::Empty);
     }
 
-    /// The headline bug: Paste stayed armed forever after a successful paste.
+    #[cfg(windows)]
+    #[test]
+    fn clear_and_consume_report_locked_payload_and_allow_retry() {
+        use std::os::windows::fs::OpenOptionsExt;
+        use windows_sys::Win32::Storage::FileSystem::FILE_SHARE_READ;
+        let fixture = fixture();
+        let store = &fixture.store;
+        let state = store.store(&[make_file(&fixture, "locked")]).unwrap();
+        for share_mode in [FILE_SHARE_READ, 0] {
+            let guard = OpenOptions::new()
+                .read(true)
+                .share_mode(share_mode)
+                .open(store.payload_path())
+                .unwrap();
+            assert!(store.clear().is_err());
+            assert!(store.consume(&state).is_err());
+            assert!(store.has_payload());
+            drop(guard);
+            assert_eq!(store.load(), state);
+        }
+        store.consume(&state).unwrap();
+        assert!(!store.has_payload());
+        store.store(state.items()).unwrap();
+        store.clear().unwrap();
+        assert!(!store.has_payload());
+        store.clear().unwrap();
+        store.consume(&state).unwrap();
+    }
+
+    #[test]
+    fn discarded_payload_cannot_remove_a_newer_copy() {
+        let fixture = fixture();
+        let store = &fixture.store;
+        let stale = "invalid record";
+        std::fs::write(store.payload_path(), stale).unwrap();
+        let fresh = store.store(&[make_file(&fixture, "new")]).unwrap();
+        store.discard_if_unchanged(stale, true);
+        assert_eq!(store.load(), fresh);
+    }
+
+    #[test]
+    fn consume_preserves_late_items_without_checking_availability() {
+        let fixture = fixture();
+        let store = &fixture.store;
+        let first = store.store(&[make_file(&fixture, "first")]).unwrap();
+        let late = make_file(&fixture, "late");
+        store
+            .append(std::slice::from_ref(&late), SESSION_WINDOW)
+            .unwrap();
+        std::fs::remove_file(&late).unwrap();
+        store.consume(&first).unwrap();
+        std::fs::write(&late, b"back online").unwrap();
+        assert_eq!(store.load().items(), &[late]);
+    }
+
     #[test]
     fn consume_clears_the_state() {
         let fixture = fixture();

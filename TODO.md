@@ -4,9 +4,9 @@
 
 | Alan | Güncel durum |
 | --- | --- |
-| Son tamamlanan iş | H07 · Salt okunur büyük dosyalarda değişiklik zamanını koru |
-| Üzerinde çalışılan görev | H08 |
-| Sıradaki adım | **H08** · Silme ve tüketme hatalarını bildir, menü durumunu doğrula. |
+| Son tamamlanan iş | H08 · Silinemeyen pano kaydını temizlenmiş gösterme |
+| Üzerinde çalışılan görev | H01 |
+| Sıradaki adım | **H01** · Birden çok kaynak seçildiğinde birinin diğerinin üzerine yazılmasını önle. |
 | Engel veya bekleyen karar | H05 · Gerçek bir test paylaşımında çift yönlü kopyalama bekleniyor. |
 
 Sürüm numaraları önerilen çalışma sırasını gösterir. Önce doğrulanan hataları ele al. Sonraki aşamalarda ölçümlere ve test sonuçlarına göre öncelikleri güncelle.
@@ -76,10 +76,10 @@ Sürüm numaraları önerilen çalışma sırasını gösterir. Önce doğrulana
   - [x] Açık dosya üzerinden önce değişiklik zamanını, ardından izinleri uygula. Üstveri yazılamadığında kullanıcıya nasıl bildirileceğini belirle.
   - [x] **Kabul** — 4 MiB eşiğinin bir bayt altında, tam eşikte ve bir bayt üstünde içerik, değişiklik zamanı ve salt okunur özniteliği korunuyor.
 
-- [ ] **H08 · Orta · Silinemeyen pano kaydını temizlenmiş gösterme** · [Depo](src/clipboard/state.rs) · [Pano komutları](src/clipboard/mod.rs)
-  - [ ] Geçici depoda `payload.v3` dosyasını silmeye izin vermeyen bir tanıtıcıyla açık tut. `clear` ve `consume` sonuçlarını sına.
-  - [ ] Silme hatalarından yalnızca `NotFound` durumunu başarı kabul et. Diğer hataları çağırana ilet. Menü görünürlüğünü diskte kalan durumla eşitle.
-  - [ ] **Kabul** — Kilitliyken temizleme hatası görünür ve seçim korunur. Kilit kalkınca temizleme başarılı olur. Zaten boş bir depoyu temizlemek hata üretmez.
+- [x] **H08 · Orta · Silinemeyen pano kaydını temizlenmiş gösterme** · [Depo](src/clipboard/state.rs) · [Pano komutları](src/clipboard/mod.rs)
+  - [x] Geçici depoda `payload.v3` dosyasını silmeye izin vermeyen bir tanıtıcıyla açık tut. `clear` ve `consume` sonuçlarını sına.
+  - [x] Silme hatalarından yalnızca `NotFound` durumunu başarı kabul et. Diğer hataları çağırana ilet. Menü görünürlüğünü diskte kalan durumla eşitle.
+  - [x] **Kabul** — Kilitliyken temizleme hatası görünür ve seçim korunur. Kilit kalkınca temizleme başarılı olur. Zaten boş bir depoyu temizlemek hata üretmez.
 
 ## Riskler
 
@@ -240,6 +240,7 @@ Yeni kayıtları en üste ekle. Tarih veya commit, görev kimliği, doğrulama s
 
 | Tarih veya commit | Görev | Yapılan ve doğrulanan | Sonraki adım veya engel |
 | --- | --- | --- | --- |
+| 2026-12-27 | H08 | Kilitli kaydı silme testi önce başarısız oldu. Silme ve okuma hataları artık bildiriliyor. Kilitliyken menü için seçim korunuyor, kilit kalkınca yeniden deneme ve boş depoyu temizleme başarılı. 200 test geçti. H05 ağ testi beklemede. | H01 · Birden çok kaynak seçildiğinde birinin diğerinin üzerine yazılmasını önle. |
 | 2026-12-27 | H07 | Yeni sınır testi önce tam 4 MiB dosyada başarısız oldu. Açık dosyada tarih izinlerden önce uygulanınca 7 motor testi geçti. Üstveri uyarıları günlüğe yazılıyor. | H08 · Silme ve tüketme hatalarını bildir, menü durumunu doğrula. |
 | 2026-12-27 | H06 | 176 test geçti. İki ek uç durum eklendikten sonra 10 CLI ve çakışma testi de geçti. Her iki yönde dosya ve klasör çakışmalarında atlama, yeni ad ve güvenli ret doğrulandı. H01 için nokta ve üst dizin örtüşmesi de sınandı. H05’in gerçek paylaşım testi kullanıcı isteğiyle ertelendi. | H07 · Salt okunur dosyalarda üstveri sırasını düzelt. |
 | 2026-12-27 | H05 | 179 test geçti. UNC, sürücü kökü ve uzun yol kayıtları korundu. Gerçek ağ paylaşımı bağlı olmadığı için `MCOPY_TEST_SHARE` kullanan `unc_copy_round_trip` testi beklemede. | H06 · Tür çakışmalarını ilgili alt ağaca sınırla. |

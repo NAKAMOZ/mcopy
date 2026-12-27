@@ -90,9 +90,9 @@ pub fn current_state() -> ClipboardState {
 /// Forget the copy state.
 pub fn clear_clipboard() -> anyhow::Result<()> {
     let store = ClipboardStore::new();
-    store.clear()?;
-    publish(&ClipboardState::Empty);
-    Ok(())
+    let result = store.clear();
+    platform::sync_paste_visibility(store.has_payload());
+    result
 }
 
 /// Canonicalize the selection, dropping anything that cannot be resolved.
@@ -175,9 +175,9 @@ pub fn finish_paste(
     summary: crate::CopySummary,
 ) -> anyhow::Result<()> {
     let store = ClipboardStore::new();
-    store.settle_paste(pasted, summary)?;
-    platform::sync_paste_visibility(!store.load().is_empty());
-    Ok(())
+    let result = store.settle_paste(pasted, summary);
+    platform::sync_paste_visibility(store.has_payload());
+    result
 }
 
 /// Re-assert menu visibility from the state on disk.
@@ -185,7 +185,10 @@ pub fn finish_paste(
 /// Called at startup so a stale Paste verb left by a crash, an interrupted
 /// upgrade, or a reboot is corrected before the user sees it.
 pub fn resync_paste_visibility() {
-    platform::sync_paste_visibility(!current_state().is_empty());
+    let store = ClipboardStore::new();
+    // Prune stale records first, retaining visibility for locked selections.
+    store.load();
+    platform::sync_paste_visibility(store.has_payload());
 }
 
 /// Whether `target` sits inside any of `sources`.
