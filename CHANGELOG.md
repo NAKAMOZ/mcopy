@@ -4,6 +4,26 @@ All notable user-facing changes to this project are documented in this file.
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-12-27
+
+### Copy and paste
+
+- Choose **Overwrite**, **Skip** or **Rename** when a file already exists.
+  Apply the choice to the rest of the paste or use `--on-conflict` in scripts.
+- Paste into the source folder to create a numbered copy without overwriting
+  the original. Copies preserve file modification times.
+- Track bytes transferred, speed and estimated time remaining. Pause or
+  cancel while a large file is being copied.
+- Concurrent selections share a locked clipboard state. Paste now honors
+  `--concurrency` and handles escaped file URLs.
+
+### Desktop integration
+
+- The Windows 11 x64 Store edition adds commands to the File Explorer
+  context menu and receives updates through Microsoft Store.
+- macOS packages support both Apple silicon and Intel Macs.
+- Open diagnostic logs from the progress window. Logs rotate automatically.
+
 ## [0.3.1] - 2026-08-16
 
 Installation is now entirely the installer's job. mcopy no longer asks you to

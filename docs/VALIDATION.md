@@ -1,4 +1,4 @@
-# Platform validation checklist — 0.3.1
+# Platform validation checklist — 1.0.0
 
 Automated tests cover the state machine, the escaping rules, the window
 configuration and the shell-integration side effects. What they cannot cover is
