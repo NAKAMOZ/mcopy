@@ -1,0 +1,243 @@
+# mcopy yapılacaklar listesi
+
+## Nerede kaldık?
+
+| Alan | Güncel durum |
+| --- | --- |
+| Son tamamlanan iş | Windows incelemesi ve sekiz hatanın yeniden üretilmesi |
+| Üzerinde çalışılan görev | Henüz bir düzeltmeye başlanmadı |
+| Sıradaki adım | **H01** · Kaynak içeriğinin değiştiğini gösteren otomatik testi yaz. |
+| Engel veya bekleyen karar | Yok |
+
+Sürüm numaraları önerilen çalışma sırasını gösterir. Önce doğrulanan hataları ele al. Sonraki aşamalarda ölçümlere ve test sonuçlarına göre öncelikleri güncelle.
+
+| Sıra | Kapsam | Görevler |
+| --- | --- | --- |
+| 1 | [1.0.1](#101) · Veri kaybı ve hatalı sonuçlar | H01–H08 |
+| 2 | [Riskler](#riskler) · Pano, platformlar, derleme ve güncelleme | R01–R09 |
+| 3 | [1.1.0](#110) · Yeniden deneme ve performans | F01, P01–P03 |
+| 4 | [1.2.0](#120) · Bütünlük, disk alanı ve kesintiden sonra devam | F02–F04 |
+| 5 | [1.3.0](#130) · Kuyruk, dil ve kullanıcı tercihleri | F05–F09 |
+
+### Takip yöntemi
+
+1. Bir işe başlarken kimliğini ve sıradaki somut adımı üstteki tabloya yaz. Engellenirsen neyin beklendiğini belirt.
+2. Alt adımlar bittikçe `[ ]` kutularını `[x]` yap. Çalışmayı bırakırken ilk açık adımı tabloya taşı.
+3. Son alt adım kabul testidir. Bütün adımlar doğrulandığında ana kutuyu işaretle ve [çalışma günlüğüne](#günlük) test sonucunu, varsa commit veya PR bağlantısını ekle.
+4. Her sürümden önce [ortak kontrolleri](#kontroller) uygula. Çalıştırılamayan testleri ve kalan riskleri günlüğe yaz.
+
+## 1.0.1
+
+**Hedef** — Kaynak içeriğini korumak, eksik kopyaları doğru bildirmek ve panodaki seçimlerin kaybolmasını önlemek. Aşağıdaki sekiz hata Windows’ta yeniden üretildi. Kabul testlerinde geçici klasörler ve yalıtılmış pano depoları kullan.
+
+### Önce kaynak verisini ve işlem sonucunu koru
+
+- [ ] **H01 · Kritik · Kaynak klasörün kendi içine kopyalanmasını engelle** · [Komutlar](src/cli/commands.rs) · [Yol denetimi](src/clipboard/mod.rs) · [CLI testleri](tests/cli_conflicts.rs)
+  - [ ] Geçici dizinde `tree/a` içine `top`, `tree/sub/tree/a` içine `original_nested` yaz. `mcopy tree tree/sub -j 1 --no-progress` çalıştığında ikinci içeriğin değiştiğini gösteren bir regresyon testi ekle.
+  - [ ] `run_legacy` ve `run_paste` için ortak hedef doğrulaması kullan. Denetimi klasör oluşturmadan, yazma iznini sınamadan ve kopya planını çıkarmadan önce çalıştır.
+  - [ ] Eksik hedefleri en yakın mevcut üst dizinden çöz. `..` ve sembolik bağlantı üzerinden kaynak ağacına dönen yolları da denetle. Çoklu seçimde her kaynağı kontrol et.
+  - [ ] **Kabul** — Kaynağın kendisi ve mevcut veya eksik alt dizinleri hedef olduğunda işlem reddediliyor. İki özgün içerik de değişmiyor, yeni dizin oluşmuyor. Kaynağı üst dizinine yapıştırmak hâlâ `- Copy` adlı kopya oluşturuyor.
+
+- [ ] **H02 · Yüksek · Eksik kopyanın başarı bildirmesini önle** · [Motor](src/copy/mod.rs) · [Komutlar](src/cli/commands.rs) · [Pencere](src/ui/progress/mod.rs) · [İşlem testleri](tests/paste_lifecycle.rs)
+  - [ ] İki dosyadan birini okumaya kilitle. Ayrıca tek dosyanın hedefte aynı adlı klasörle çakıştığı durumu sına. Her iki testi ilerleme göstergesi açıkken ve `--no-progress` ile çalıştır.
+  - [ ] Motorun kopyalanan, bilinçli atlanan, başarısız olan ve iptal edilen öğeleri ayrı bildiren bir sonuç döndürmesini sağla. İlerleme dinleyicisi olmadan da sonuç alınabilsin.
+  - [ ] CLI çıkış kodunu, hata özetini, pencere başlığını ve pano tüketme kararını bu sonuçtan üret. `report_paste_error` ile bildirilen retleri ve iptali de kapsa.
+  - [ ] [Pencere durumunu](src/ui/progress/state.rs) ve [kullanım belgesini](README.md) güncelle. `tests/paste_lifecycle.rs` içindeki `settle` yardımcısının üretim kodundaki kararı doğrudan sınamasını sağla.
+  - [ ] **Kabul** — Sağlam dosya kopyalanıyor. Hata veya ret durumunda çıkış kodu sıfırdan farklı, başlık ve hata sayısı doğru. İptal ve kısmi hata seçimi koruyor. Kullanıcının seçtiği `skip` hata sayılmıyor.
+
+### Pano, eşzamanlılık ve ağ yolları
+
+- [ ] **H03 · Yüksek · Yapıştırma sırasında eklenen öğeleri koru** · [Oturum](src/clipboard/state.rs) · [Yapıştırma](src/clipboard/mod.rs)
+  - [ ] A ile yapıştırmayı başlat. İki saniyelik oturum penceresinde `--append` ile B’yi ekle. A’nın tamamlanmasını beklemeden B’nin aynı oturuma girdiğini testte göster.
+  - [ ] Başlangıçta işleme alınan seçimi sabitle. `consume` sırasında kilit altında yalnızca bu seçimi tüket. Sonradan gelen eklemeleri ve tamamen yeni bir oturumu koru.
+  - [ ] **Kabul** — İlk işlem yalnızca A’yı kopyalıyor. Başarıdan sonra yalnızca B hazır kalıyor. İptal veya hata durumunda iki öğe de korunuyor. Bağımsız yeni seçim eski işlem tarafından silinmiyor.
+
+- [ ] **H04 · Yüksek · Uzun kopyalamalarda tek yapıştırma kilidini koru** · [Kilit yönetimi](src/clipboard/state.rs)
+  - [ ] İlk işlem kilidi tutarken testte kilit dosyasını 3.700 saniye yaşlandır. İkinci sürecin aynı anda kilit alabildiğini göster.
+  - [ ] Kilidi açık dosya tanıtıcısıyla işlem boyunca tut. Süreç kapandığında işletim sisteminin kilidi bırakmasını sağla. Eski bir kilit sahibinin sonraki sahibin kilidini kaldırmasını engelle.
+  - [ ] Aynı kilit yardımcısını kullanan pano yazma ve hata penceresi işlemlerinin birbirinden bağımsız kaldığını doğrula. Kilit alma hatalarını “başka işlem çalışıyor” durumundan ayır.
+  - [ ] **Kabul** — İlk işlem canlıyken ikinci süreç bekletiliyor veya reddediliyor. Normal kapanma ve beklenmedik sonlanma sonrasında yeni işlem kilidi alabiliyor. Üçüncü süreç aktif kilidi aşamıyor.
+
+- [ ] **H05 · Yüksek · Windows ağ yollarını mutlak tut** · [Yol işlemleri](src/util/path.rs) · [Pano kaydı](src/clipboard/state.rs)
+  - [ ] `\\?\UNC\server\share\dir` girdisinin `UNC\server\share\dir` biçiminde göreli yola dönüştüğünü birim testine ekle.
+  - [ ] Dosya işlemlerinde özgün yolu koru. Görüntüleme için sadeleştirirken UNC ağ yollarını ve sürücü yollarını ayrı işle.
+  - [ ] **Kabul** — Normal ve uzun UNC yolları, uzun sürücü yolları ve sürücü kökleri pano kaydı ve yeniden okuma sonrasında aynı konumu gösteriyor. Gerçek bir test paylaşımında kaynak ve hedef yönlerini ayrı ayrı dene.
+
+### Çakışmalar, dosya özellikleri ve temizleme
+
+- [ ] **H06 · Orta · Klasör çakışmasında sağlam dosyaları kopyalamaya devam et** · [Dizin hazırlığı](src/copy/walk.rs) · [Çakışmalar](src/copy/conflict.rs)
+  - [ ] Kaynakta `project/nested/a.txt` ile `project/sibling.txt` oluştur. Hedefte `project/nested` adında normal bir dosya bulunsun. Ters tür çakışmasını da test et.
+  - [ ] `precreate_directories` öncesinde tür çakışmalarını belirle. `skip` yalnızca ilgili dalı atlasın. `rename` tüm alt ağacı yeni ada taşısın.
+  - [ ] `overwrite` ve `ask` için tür değişiminde uygulanacak davranışı belirle ve belgele. Açık karar olmadan mevcut klasörü veya dosyayı silme.
+  - [ ] **Kabul** — Çakışmayan `sibling.txt` kopyalanıyor. Her seçenek için hedef içeriği ve H02 sonuç sayıları kararlaştırılan davranışla eşleşiyor.
+
+- [ ] **H07 · Orta · Salt okunur büyük dosyalarda değişiklik zamanını koru** · [Dosya yazma](src/copy/mod.rs)
+  - [ ] Aynı eski zaman damgasıyla 1 KiB ve 4 MiB boyutlarında salt okunur iki dosya kopyalayan Windows testi yaz.
+  - [ ] Açık dosya üzerinden önce değişiklik zamanını, ardından izinleri uygula. Üstveri yazılamadığında kullanıcıya nasıl bildirileceğini belirle.
+  - [ ] **Kabul** — 4 MiB eşiğinin bir bayt altında, tam eşikte ve bir bayt üstünde içerik, değişiklik zamanı ve salt okunur özniteliği korunuyor.
+
+- [ ] **H08 · Orta · Silinemeyen pano kaydını temizlenmiş gösterme** · [Depo](src/clipboard/state.rs) · [Pano komutları](src/clipboard/mod.rs)
+  - [ ] Geçici depoda `payload.v3` dosyasını silmeye izin vermeyen bir tanıtıcıyla açık tut. `clear` ve `consume` sonuçlarını sına.
+  - [ ] Silme hatalarından yalnızca `NotFound` durumunu başarı kabul et. Diğer hataları çağırana ilet. Menü görünürlüğünü diskte kalan durumla eşitle.
+  - [ ] **Kabul** — Kilitliyken temizleme hatası görünür ve seçim korunur. Kilit kalkınca temizleme başarılı olur. Zaten boş bir depoyu temizlemek hata üretmez.
+
+## Riskler
+
+Bu bölümdeki maddeler kod incelemesinden geliyor. Önce ilgili ortamda davranışı doğrula. Değişiklik gerekmiyorsa deneme sonucunu ve kapatma gerekçesini günlüğe ekle.
+
+### Kullanıcı verisi ve iptal davranışı
+
+- [ ] **R01 · Sistem panosunda daha yeni içeriği koru** · [Pano yayını](src/clipboard/mod.rs)
+  - [ ] Uzun bir aktarıma başla ve aktarım sürerken başka bir uygulamadan metin kopyalanmasını taklit et.
+  - [ ] mcopy oturumunu temizleme ve menüyü güncelleme işlemlerini sistem panosuna metin yazma işleminden ayır.
+  - [ ] **Kabul** — Aktarım bittiğinde yeni metin sistem panosunda, H03 kapsamında sonradan eklenen seçim de mcopy’de kalıyor.
+
+- [ ] **R02 · Geçici erişim kaybında seçimi sakla** · [Kaynak doğrulama](src/clipboard/state.rs) · [Hata sınıfları](src/copy/error.rs)
+  - [ ] Silinmiş dosya, erişim reddi ve bağlantısı kopmuş ağ paylaşımı durumlarını ayrı test et.
+  - [ ] `exists()` ile bütün hataları kayıp dosyaya dönüştüren denetimi değiştir. Geçici sorunları kullanıcıya bildir ve yeniden denenecek öğeleri koru.
+  - [ ] **Kabul** — Erişim geri geldiğinde aynı seçim yeniden kullanılabiliyor. Gerçekten silinen öğeler ayıklanıyor ve ulaşılabilen dosyalar işleniyor.
+
+- [ ] **R03 · Hazırlık aşamasında iptale yanıt ver** · [Tarama](src/copy/walk.rs) · [Denetleyici](src/copy/controller.rs) · [Yapıştırma](src/cli/commands.rs)
+  - [ ] Geniş klasör ağacında tarama ve dizin hazırlığı sırasında iptal isteğinden durmaya kadar geçen süreyi ölç.
+  - [ ] Klasör ve girdi döngülerine iptal denetimi ekle. Yeni işler başlatmayı durdur ve çalışan dosya sistemi çağrılarını güvenle sonuçlandır.
+  - [ ] **Kabul** — İptal sonrasında yeni dal taranmıyor, dosya kopyalama başlamıyor, pencere iptali bildiriyor ve seçim korunuyor. Önceki ve yeni süreleri kaydet.
+
+- [ ] **R04 · Sembolik bağlantıların kopyalanma kuralını netleştir** · [Seçim](src/clipboard/mod.rs) · [Tarama](src/copy/walk.rs)
+  - [ ] Doğrudan seçilmiş bağlantı ile klasör içindeki bağlantının davranışını karşılaştır. Dosya, dizin, göreli hedef ve kopuk bağlantıyı kapsa.
+  - [ ] Bağlantının hangi durumda korunacağını veya hedefinin izleneceğini belirle. CLI ve sağ tık davranışını [README](README.md) içinde açıkla.
+  - [ ] **Kabul** — İki giriş noktasında da belgelenen sonuç elde ediliyor. Döngüsel bağlantı taramayı kilitlemiyor ve H01 koruması sürüyor.
+
+### Platformlar ve bakım
+
+- [ ] **R05 · Linux ve macOS menü testlerini yalıt** · [Entegrasyon testleri](tests/shell_integration.rs) · [Platform erişimi](src/platform/mod.rs)
+  - [ ] Kurulum kökünü testte geçici bir dizine yönlendir. Gerçek kullanıcı profiline yazan testleri yalıtım sağlanana kadar ayrı bir test hesabında çalıştır.
+  - [ ] Önceden kurulu menüleri, testin hata ile kesilmesini ve geri yüklemeyi sına. [Doğrulama belgesini](docs/VALIDATION.md) güncelle.
+  - [ ] **Kabul** — Kullanıcının mevcut menü dosyaları ve uygulama yolları değişmiyor. Windows kayıt defteri testlerinin yalıtımı korunuyor.
+
+- [ ] **R06 · Taşınmış veya eksik menü kaydını onar** · [Platformlar](src/platform/mod.rs) · [Linux](src/platform/linux.rs) · [Başlatma](src/cli/commands.rs)
+  - [ ] Aynı sürümdeki AppImage dosyasını farklı bir kalıcı konuma taşı ve bir menü dosyasını eksilterek başlatmayı dene.
+  - [ ] Standart kurulumlarda sürümle birlikte kayıtlı uygulama yolunu ve gerekli dosyaları kontrol et. Onarımdan sonra yapıştırma görünürlüğünü eşitle.
+  - [ ] **Kabul** — Menü doğru uygulamayı açıyor, bekleyen seçim korunuyor ve tekrar başlatmada yinelenen kayıt oluşmuyor. Store kaydını paket yönetmeye devam ediyor.
+
+- [ ] **R07 · Güncelleme sorgusu ile paket indirme sürelerini ayır** · [HTTP istemcisi](src/update/github.rs) · [İndirme](src/update/mod.rs)
+  - [ ] Altı saniyeyi aşan fakat düzenli veri gönderen yerel test sunucusuyla mevcut davranışı ölç. [reqwest zaman aşımı kapsamını](https://docs.rs/reqwest/0.12.28/reqwest/struct.ClientBuilder.html#method.timeout) dikkate al.
+  - [ ] Sürüm sorgusunu kısa tut. Paket indirmesinde bağlantı kurma ve veri bekleme sınırlarını ayrı yönet.
+  - [ ] **Kabul** — İlerleyen yavaş indirme tamamlanıyor, takılan bağlantı sonlanıyor. Yarım kalan veya doğrulanamayan paket kurulmadan temizleniyor. Store derlemesi GitHub’a istek göndermiyor.
+
+- [ ] **R08 · Bildirilen en düşük Rust sürümünü doğrula** · [Cargo.toml](Cargo.toml) · [CI](.github/workflows/ci.yml)
+  - [ ] Bildirilen Rust 1.85 ile kilit dosyasını kullanarak derlemeyi dene. [Yol](src/util/path.rs) ve [kilit](src/clipboard/state.rs) kodundaki zincirli `let` koşullarını kontrol et. [Rust 1.88 sürüm notları](https://blog.rust-lang.org/2025/06/26/Rust-1.88.0/#let-chains)
+  - [ ] 1.85 desteği korunacaksa uyumsuz kullanımları değiştir. Aksi durumda derlenebildiği kanıtlanan en düşük sürümü bildir.
+  - [ ] **Kabul** — CI hem bildirilen en düşük sürümü hem güncel kararlı Rust sürümünü denetliyor. Derleme belgesi ile `Cargo.toml` tutarlı.
+
+- [ ] **R09 · Bağımlılık uyumluluk uyarısını izle** · [Kilit dosyası](Cargo.lock)
+  - [ ] `cargo tree --locked -i proc-macro-error2` ve `cargo report future-incompatibilities` çıktılarında GPUI üzerinden gelen `proc-macro-error2 2.0.1` uyarısını incele.
+  - [ ] Uyumlu bir bağımlılık güncellemesini ayrı olarak dene. Henüz çözüm yoksa takip edilecek bağımlılığı ve tekrar deneme koşulunu günlüğe yaz.
+  - [ ] **Kabul** — İlgili uyarı giderildi ve her iki Windows yapılandırmasının testleri geçiyor. Bekleyen bir bağımlılık varsa görevi açık bırak.
+
+## 1.1.0
+
+**Hedef** — Küçük bir hata yüzünden büyük aktarımı tekrarlamayı önlemek ve yoğun iş yüklerinde performansı ölçerek iyileştirmek.
+
+- [ ] **F01 · Yalnızca başarısız öğeleri yeniden dene** · H02, H06 ve R02 sonrasında · [İlerleme penceresi](src/ui/progress/mod.rs)
+  - [ ] Başarısız öğeler için kaynak, hedef ve hata nedenini işlem sonucunda tut. Kullanıcının bilerek atladığı öğeleri ayır.
+  - [ ] Hata özetine ayrıntılı liste ve “Yalnızca başarısızları yeniden dene” eylemi ekle. Yeniden denemeden önce hedefteki değişiklikleri kontrol et.
+  - [ ] **Kabul** — Bir başarılı, bir kilitli ve bir atlanmış dosya içeren testte kilit kalkınca yalnızca başarısız dosya yazılıyor. Başarılı dosya için yeniden çakışma sorulmuyor.
+
+- [ ] **P01 · Tekrarlanabilir performans ölçümü oluştur** · [Kopyalama motoru](src/copy/mod.rs)
+  - [ ] Çok sayıda küçük dosya, az sayıda büyük dosya ve derin dizinler için tekrar üretilebilir örnekler hazırla. SSD, HDD ve ağ paylaşımı sonuçlarını ayrı kaydet.
+  - [ ] İlk dosyaya kadar geçen süreyi, en yüksek bellek kullanımını, aktarım hızını ve iptal gecikmesini aynı koşullarda birden fazla kez ölç.
+  - [ ] **Kabul** — Deneme komutları, veri boyutları, ortam, `-j` değeri ve başlangıç ölçümleri kayıtlı. P02 ve P03 için kıyaslama yapılabiliyor.
+
+- [ ] **P02 · Çok büyük klasörlerde bellek kullanımını sınırla** · P01 ve R03 sonrasında · [Tarama](src/copy/walk.rs) · [Planlama](src/cli/commands.rs)
+  - [ ] Tüm öğeleri belleğe alan planı, tarayıcının sınırlı bir kuyruğa iş gönderdiği bir prototiple karşılaştır.
+  - [ ] Toplam henüz bilinmiyorken ilerlemeyi anlaşılır göster. Boş klasörleri, önceden çözülen çakışmaları, duraklatmayı ve iptali koru.
+  - [ ] **Kabul** — Aynı ağaçta içerik ve hata sayıları eşleşiyor. En yüksek bellek ve ilk dosyaya kadar geçen süre P01 ile karşılaştırıldı. Seçilen yaklaşımı sonuçlarıyla kaydet.
+
+- [ ] **P03 · Eşzamanlılığı depolama ortamına göre ayarla** · P01 sonrasında · [İşçi sayısı](src/util/path.rs) · [Dizinler](src/copy/walk.rs)
+  - [ ] Tarama, dizin oluşturma ve kopyalamanın toplam eşzamanlılığını ölç. Çoklu kaynaklarda aynı anda açılan dosya sayısını izle.
+  - [ ] Açıkça verilen `-j` sınırını tüm aşamalarda uygula. Otomatik modda farklı işçi sayılarını ve ölçümlere dayalı uyarlamayı karşılaştır.
+  - [ ] **Kabul** — `-j 1` ve `-j 4` sınırları testlerle doğrulandı. Otomatik mod seçiminin SSD, HDD ve ağ sonuçlarına etkisi kayıtlı.
+
+## 1.2.0
+
+**Hedef** — Eksik alanı erken bildirmek, kopyanın doğruluğunu sınamak ve yarıda kalan aktarımı güvenle sürdürmek.
+
+- [ ] **F02 · İsteğe bağlı dosya bütünlüğü denetimi ekle** · H02 sonrasında
+  - [ ] CLI ve pencere için doğrulama seçeneğini tasarla. Kaynağın aktarım sırasında değişmesiyle hedef içeriğinin bozulmasını ayrı bildir.
+  - [ ] Kaynak ile yazılan dosyanın içerik özetlerini karşılaştır. Üzerine yazarken mevcut hedefi doğrulama başarıyla bitene kadar koru.
+  - [ ] **Kabul** — Aynı boyutta fakat içeriği farklı bir test dosyası hatalı sayılıyor. Eski hedef korunuyor ve hata F01 listesinde görünüyor.
+
+- [ ] **F03 · Hedefteki boş alanı kontrol et** · H06 ve P02 ile uyumlu çalışmalı
+  - [ ] Atlanan dosyaları, geçici kopyaları ve üzerine yazma sırasında gereken ek alanı hesaba kat. Toplam henüz bilinmiyorsa tahminin sınırını belirt.
+  - [ ] Yetersiz alanı erken bildir. Alanı ölçülemeyen paylaşımları ve işlem sırasında dolan diski ayrı ele al.
+  - [ ] **Kabul** — Yeterli, yetersiz ve bilinmeyen kapasite testleri geçiyor. Yazma sırasında disk dolarsa eski hedef korunuyor ve eksik kopya başarı sayılmıyor.
+
+- [ ] **F04 · Kesintiden sonra kopyalamayı sürdür** · F02 ve F03 sonrasında
+  - [ ] İşlem planını, tamamlanmış öğeleri ve güvenle yazılmış bölümleri kullanıcıya özel bir kayıtta sakla. İptal ile beklenmedik kapanmayı ayır.
+  - [ ] Yeniden açılışta kaynağın, hedefin ve geçici dosyanın tutarlılığını kontrol et. Kullanıcıya devam etme, baştan başlama ve yarım işi temizleme seçeneklerini sun.
+  - [ ] **Kabul** — Test süreci aktarım ortasında sonlandırılıp yeniden başlatıldığında çıktı kaynağa eşit. Değişmiş dosyada körlemesine devam edilmiyor. Tamamlanan dosyalar tekrar yazılmıyor.
+
+## 1.3.0
+
+**Hedef** — Birden fazla işi yönetmek ve kullanıcı tercihlerini uygulamak.
+
+- [ ] **F05 · Kopyalama kuyruğu ekle** · H03, H04 ve F04 sonrasında
+  - [ ] Her işin kaynaklarını, hedefini ve çakışma kararlarını ayrı sakla. Aktif iş sırasında gelen yeni işin kuyruğa eklenmesini kullanıcıya göster.
+  - [ ] Bekleyen işleri sıralama ve kaldırma, aktif işi duraklatma ve iptal etme eylemlerini ekle. Aynı anda tek yapıştırma çalıştır.
+  - [ ] **Kabul** — Üç işten ikincisini kaldırmak birinci ve üçüncü işin dosyalarını, sırasını veya pano durumunu bozmuyor.
+
+- [ ] **F06 · Türkçe ve çoklu dil desteği ekle**
+  - [ ] CLI, pencere, hata, çakışma ve menü metinlerini derle. Türkçe ve İngilizce karşılıklarını oluştur.
+  - [ ] Sistem dilini algıla, elle seçimi destekle ve eksik çeviriler için varsayılan dili kullan.
+  - [ ] **Kabul** — Her iki dilde uzun metinler, Türkçe karakterler, sayılar ve süreler doğru görünüyor. Mevcut CLI komutları çalışıyor.
+
+- [ ] **F07 · Aktarım hızını sınırlama seçeneği ekle** · P03 sonrasında
+  - [ ] Hız birimini ve sınırsız modu tanımla. Sınırı tüm çalışanların toplam aktarımına uygula.
+  - [ ] Çalışan işte sınırı değiştirmeyi, duraklatmayı ve iptali destekle.
+  - [ ] **Kabul** — Tek ve çok işçili ölçümlerde toplam hız seçilen sınıra uyuyor. Bekleyen işler iptal isteğine yanıt veriyor.
+
+- [ ] **F08 · Kopyalama geçmişini isteğe bağlı tut**
+  - [ ] Saklanacak alanları ve saklama süresini belirle. Kullanıcıya dosya yollarının kaydedilip kaydedilmediğini göster.
+  - [ ] Geçmişi görüntüleme, kapatma ve silme seçenekleri ekle. [Gizlilik belgesini](docs/PRIVACY.md) güncelle.
+  - [ ] **Kabul** — Geçmiş kapalıyken yeni kayıt oluşmuyor. Temizleme, kaynakları veya aktif kuyruğu etkilemiyor.
+
+- [ ] **F09 · Kullanıcı tercihlerini sakla**
+  - [ ] Dil, hız sınırı, doğrulama ve geçmiş seçeneklerini kullanıcıya özel ayarlarda birleştir. Komut satırı seçeneklerinin önceliğini belgele.
+  - [ ] Varsayılanlara dönmeyi, eksik ayarları ve eski veya bozuk ayar dosyasını yönet.
+  - [ ] **Kabul** — Seçimler yeniden başlatmada korunuyor. Tek seferlik CLI seçimi kalıcı ayarı değiştirmiyor. Bozuk ayarlar uygulamanın açılmasını engellemiyor.
+
+## Kontroller
+
+Her sürüm için sonuçları [günlüğe](#günlük) ayrı satır olarak ekle. Linux ve macOS üzerinde R05 kapanana kadar menü testlerini yalıtılmış profilde çalıştır.
+
+### Otomatik denetimler
+
+Windows, macOS ve Linux için [CI](.github/workflows/ci.yml) ile aynı temel komutları çalıştır.
+
+```sh
+cargo fmt --all --check
+cargo clippy --all-targets --locked -- -D warnings
+cargo test --locked
+```
+
+Windows’ta Microsoft Store yapılandırmasını ayrıca denetle.
+
+```powershell
+cargo clippy --all-targets --locked --features microsoft-store -- -D warnings
+cargo test --locked --features microsoft-store
+```
+
+### Sürüm öncesi doğrulama
+
+1. Değişen davranışların regresyon testlerini çalıştır. H01 ve H02 için dosya içeriklerini ve komutun çıkış kodunu birlikte kontrol et.
+2. Üzerine yazma iptalinde eski hedefin korunduğunu, çakışma penceresi kapatılınca öğenin atlandığını ve kısmi hatada seçimin kaldığını doğrula.
+3. [Platform kontrol listesinden](docs/VALIDATION.md) etkilenen satırları gerçek masaüstünde dene. Windows’ta kurulu MSIX ve Explorer, macOS’ta Finder, Linux’ta Nautilus ve Dolphin sonuçlarını ayır.
+4. Değişen seçenekleri [README](README.md) ve [sürüm notlarına](CHANGELOG.md) işle. [Paketleme akışını](.github/workflows/release.yml) ve ilgili platform paketlerini kontrol et.
+
+## Günlük
+
+Yeni kayıtları en üste ekle. Tarih veya commit, görev kimliği, doğrulama sonucu ve sonraki adımı belirt.
+
+| Tarih veya commit | Görev | Yapılan ve doğrulanan | Sonraki adım veya engel |
+| --- | --- | --- | --- |
+| `0fd6558` | İlk inceleme | Windows x64, Rust 1.99.1. Biçim ve iki Clippy denetimi geçti. Standart yapıda 178, Store özellikli yapıda 146 test geçti. Ek denemelerde H01–H08 yeniden üretildi. | H01 regresyon testini yaz. Grafik arayüz, kurulu MSIX, gerçek ağ paylaşımı, canlı güncelleme, Linux ve macOS henüz sınanmadı. |
