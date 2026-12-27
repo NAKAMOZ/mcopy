@@ -92,7 +92,11 @@ fn sink() -> &'static Sink {
 /// - macOS: `~/Library/Logs/mcopy`
 /// - Linux: `$XDG_STATE_HOME/mcopy` (falling back to `~/.local/state/mcopy`)
 fn log_dir() -> Option<PathBuf> {
-    #[cfg(target_os = "windows")]
+    #[cfg(mcopy_store)]
+    {
+        Some(crate::platform::store::data_dir().join("logs"))
+    }
+    #[cfg(all(windows, not(mcopy_store)))]
     {
         dirs::data_local_dir().map(|base| base.join("mcopy").join("logs"))
     }
@@ -115,9 +119,14 @@ fn prepare_log_file() -> Option<PathBuf> {
     std::fs::create_dir_all(&dir).ok()?;
     let path = dir.join("mcopy.log");
 
-    // Truncate rather than rotate: one bounded file, no stale siblings.
+    // Rotate to a single backup rather than discarding history: one bounded
+    // active file plus one previous generation (`mcopy.log.1`).
     if std::fs::metadata(&path).is_ok_and(|meta| meta.len() > MAX_LOG_BYTES) {
-        let _ = std::fs::remove_file(&path);
+        let backup = dir.join("mcopy.log.1");
+        let _ = std::fs::remove_file(&backup);
+        if std::fs::rename(&path, &backup).is_err() {
+            let _ = std::fs::remove_file(&path);
+        }
     }
 
     Some(path)
@@ -165,6 +174,16 @@ pub fn record(level: Level, message: impl Display) {
 /// Path of the active log file, for surfacing in error messages.
 pub fn log_path() -> Option<&'static PathBuf> {
     sink().path.as_ref()
+}
+
+/// Open the active log file in the user's default viewer.
+pub fn open_log_file() -> anyhow::Result<()> {
+    let path = log_path()
+        .ok_or_else(|| anyhow::anyhow!("Logging is disabled or unavailable"))?;
+    let text = path
+        .to_str()
+        .ok_or_else(|| anyhow::anyhow!("The log file path is not UTF-8"))?;
+    crate::util::open_with_system(text)
 }
 
 /// Log at [`Level::Debug`]. Arguments are only formatted if the level is active.

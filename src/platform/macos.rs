@@ -10,7 +10,7 @@
 //! macOS, and `mcopy paste` explains that there is nothing to paste instead of
 //! exiting silently as 0.2 did.
 
-use super::{ContextMenu, ContextMenuInstallState};
+use super::{ContextMenu, ContextMenuInstallState, home_dir};
 use crate::log_info;
 use crate::platform::state::CURRENT_VERSION;
 use crate::util::shell::{escape_xml, quote_posix};
@@ -119,16 +119,6 @@ impl ContextMenu for MacosMenu {
 
         Ok(ContextMenuInstallState::NotInstalled)
     }
-}
-
-/// Resolve the user's home directory via `dirs` (more robust than `$HOME` and
-/// consistent with how Windows resolves paths).
-fn home_dir() -> anyhow::Result<String> {
-    dirs::home_dir()
-        .map(|p| p.to_string_lossy().into_owned())
-        .ok_or_else(|| {
-            anyhow::anyhow!("Could not determine the home directory")
-        })
 }
 
 fn write_install_metadata(home: &str) -> anyhow::Result<()> {
@@ -377,8 +367,12 @@ fn workflow_command(exe_path: &str, action: &str) -> anyhow::Result<String> {
         // `--append` matches the other platforms: Finder passes the whole
         // selection at once, and appending keeps a multi-item selection in one
         // copy session.
-        "copy" => Ok(format!("{exe} copy --append \"$@\"")),
-        "paste" => Ok(format!("for f in \"$@\"; do {exe} paste \"$f\"; done")),
+        "copy" => Ok(format!("{exe} copy --append --shell -- \"$@\"")),
+        // Paste targets a single directory; running once per selected item
+        // would consume the clipboard on the first folder and fail on the rest.
+        "paste" => {
+            Ok(format!("if [ \"$#\" -gt 0 ]; then {exe} paste \"$1\"; fi"))
+        },
         _ => anyhow::bail!("Unsupported macOS workflow action: {action}"),
     }
 }
@@ -395,6 +389,17 @@ mod tests {
         )
         .expect("copy is a supported action");
         assert!(command.contains("copy --append"));
+    }
+
+    #[test]
+    fn the_paste_command_invokes_paste_once_on_the_first_target() {
+        let command = workflow_command(
+            "/Applications/mcopy.app/Contents/MacOS/mcopy",
+            "paste",
+        )
+        .expect("paste is a supported action");
+        assert!(command.contains("paste \"$1\""));
+        assert!(!command.contains("for f in"));
     }
 
     #[test]

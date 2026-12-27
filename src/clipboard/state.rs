@@ -18,13 +18,17 @@
 
 use crate::util::path::normalize_path;
 use crate::{log_debug, log_info, log_warn};
+use serde::{Deserialize, Serialize};
 use std::fs::{DirBuilder, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 #[cfg(unix)]
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+use std::os::unix::ffi::{OsStrExt, OsStringExt};
+#[cfg(unix)]
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 
 /// How long a copy session stays open for additional `--append` invocations.
 ///
@@ -33,14 +37,25 @@ use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 /// arriving inside this window joins the same session.
 pub const SESSION_WINDOW: Duration = Duration::from_secs(2);
 
-/// A stale lock older than this is assumed to belong to a process that died
-/// without cleaning up.
+/// A stale paste lock older than this is assumed to belong to a process that
+/// died without cleaning up.
 const LOCK_STALE_AFTER: Duration = Duration::from_secs(60 * 60);
+
+/// A state mutation lock older than this belonged to a crashed copy/paste
+/// process; normal state reads/writes finish in a few milliseconds.
+const STATE_LOCK_STALE_AFTER: Duration = Duration::from_secs(10);
+const STATE_LOCK_ATTEMPTS: usize = 200;
+const STATE_LOCK_RETRY_DELAY: Duration = Duration::from_millis(5);
 
 const PAYLOAD_FILE: &str = "payload.v3";
 const LOCK_FILE: &str = "paste.lock";
+const STATE_LOCK_FILE: &str = "state.lock";
 /// 0.2 artifacts, removed on first run so a stale payload cannot be revived.
 const LEGACY_FILES: &[&str] = &["payload.tmp", "session.tmp"];
+
+/// Monotonic counter mixed into [`SessionId`] so back-to-back sessions created
+/// within the same clock tick never collide.
+static SESSION_SEQ: AtomicU64 = AtomicU64::new(0);
 
 /// Identifies one copy session, so appends can only extend the session that
 /// created them.
@@ -49,13 +64,15 @@ pub struct SessionId(u64);
 
 impl SessionId {
     fn new() -> Self {
-        // Process id plus wall-clock nanoseconds: unique enough to tell two
-        // copy bursts apart, which is all this needs to do.
+        let seq = SESSION_SEQ.fetch_add(1, Ordering::Relaxed);
         let nanos = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default()
             .subsec_nanos() as u64;
-        Self((u64::from(std::process::id()) << 32) | nanos)
+        // Mix PID, sub-second nanoseconds, and a per-process monotonic counter
+        // so consecutive sessions within the same clock tick stay distinct.
+        let low = (nanos ^ seq.wrapping_mul(0x9e37_79b9)) & 0xffff_ffff;
+        Self((u64::from(std::process::id()) << 32) | low)
     }
 }
 
@@ -127,10 +144,25 @@ impl Default for ClipboardStore {
 
 impl ClipboardStore {
     pub fn new() -> Self {
-        let base = dirs::runtime_dir()
+        #[cfg(mcopy_store)]
+        let dir = crate::platform::store::data_dir();
+        #[cfg(not(mcopy_store))]
+        let dir = dirs::runtime_dir()
             .or_else(dirs::data_local_dir)
-            .unwrap_or_else(std::env::temp_dir);
-        Self::at(base.join("mcopy"))
+            .map(|base| base.join("mcopy"))
+            .unwrap_or_else(|| {
+                // Avoid a shared `/tmp/mcopy` collision when no per-user
+                // runtime or local-data directory is configured.
+                let user = std::env::var("USER")
+                    .or_else(|_| std::env::var("USERNAME"))
+                    .unwrap_or_else(|_| std::process::id().to_string());
+                let sanitized: String = user
+                    .chars()
+                    .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+                    .collect();
+                std::env::temp_dir().join(format!("mcopy-{sanitized}"))
+            });
+        Self::at(dir)
     }
 
     /// Build a store rooted at an explicit directory (used by tests).
@@ -140,6 +172,14 @@ impl ClipboardStore {
         #[cfg(unix)]
         builder.mode(0o700);
         let _ = builder.create(&dir);
+        #[cfg(unix)]
+        {
+            // Enforce private permissions even if the directory pre-existed.
+            let _ = std::fs::set_permissions(
+                &dir,
+                std::fs::Permissions::from_mode(0o700),
+            );
+        }
 
         let store = Self { dir };
         store.remove_legacy_files();
@@ -152,6 +192,10 @@ impl ClipboardStore {
 
     fn lock_path(&self) -> PathBuf {
         self.dir.join(LOCK_FILE)
+    }
+
+    fn state_lock_path(&self) -> PathBuf {
+        self.dir.join(STATE_LOCK_FILE)
     }
 
     /// Drop 0.2's payload rather than migrating it.
@@ -174,13 +218,17 @@ impl ClipboardStore {
     /// Validation happens here rather than at paste time so that the Paste verb
     /// and the paste command always agree about whether there is anything to do.
     pub fn load(&self) -> ClipboardState {
+        self.load_inner(true)
+    }
+
+    fn load_inner(&self, can_clear_under_lock: bool) -> ClipboardState {
         let Ok(raw) = std::fs::read_to_string(self.payload_path()) else {
             return ClipboardState::Empty;
         };
 
         let Some(record) = PayloadRecord::parse(&raw) else {
             log_warn!("clipboard payload was unreadable; discarding it");
-            self.clear();
+            self.clear_with_lock_policy(can_clear_under_lock);
             return ClipboardState::Empty;
         };
 
@@ -201,7 +249,7 @@ impl ClipboardStore {
         if items.is_empty() {
             // Every source is gone: there is nothing to paste, and leaving the
             // file behind would keep the Paste verb visible for nothing.
-            self.clear();
+            self.clear_with_lock_policy(can_clear_under_lock);
             return ClipboardState::Empty;
         }
 
@@ -214,6 +262,7 @@ impl ClipboardStore {
 
     /// Replace the state with a fresh copy session.
     pub fn store(&self, items: &[PathBuf]) -> anyhow::Result<ClipboardState> {
+        let _lock = self.acquire_state_lock()?;
         self.write_state(items, SessionId::new(), SystemTime::now())
     }
 
@@ -225,7 +274,11 @@ impl ClipboardStore {
         items: &[PathBuf],
         window: Duration,
     ) -> anyhow::Result<ClipboardState> {
-        let current = self.load();
+        // Hold the state lock across read -> merge -> write so parallel
+        // `mcopy copy --append` invocations from Explorer or Nautilus never
+        // overwrite each other's items.
+        let _lock = self.acquire_state_lock()?;
+        let current = self.load_inner(false);
 
         let (mut merged, session, created) = if current.accepts_append(window) {
             let created = match &current {
@@ -271,7 +324,8 @@ impl ClipboardStore {
             created,
             session,
         };
-        self.write_atomic(&record.render())?;
+        let rendered = record.render()?;
+        self.write_atomic(&rendered)?;
 
         log_debug!("stored {} copied item(s)", items.len());
         Ok(ClipboardState::Copied {
@@ -308,14 +362,7 @@ impl ClipboardStore {
             file.sync_all()?;
         }
 
-        // On Windows `rename` fails if the destination exists, so replace it.
-        #[cfg(windows)]
-        let renamed = {
-            let _ = std::fs::remove_file(&final_path);
-            std::fs::rename(&staging_path, &final_path)
-        };
-        #[cfg(not(windows))]
-        let renamed = std::fs::rename(&staging_path, &final_path);
+        let renamed = replace_file(&staging_path, &final_path);
 
         if let Err(error) = renamed {
             let _ = std::fs::remove_file(&staging_path);
@@ -327,8 +374,23 @@ impl ClipboardStore {
 
     /// Drop the state unconditionally.
     pub fn clear(&self) {
+        let _lock = self.try_lock_state();
+        self.clear_unlocked();
+    }
+
+    fn clear_unlocked(&self) {
         if fs_remove(&self.payload_path()) {
             log_debug!("cleared the clipboard payload");
+        }
+    }
+
+    fn clear_with_lock_policy(&self, acquire_lock: bool) {
+        if acquire_lock {
+            if let Some(_lock) = self.try_lock_state() {
+                self.clear_unlocked();
+            }
+        } else {
+            self.clear_unlocked();
         }
     }
 
@@ -338,11 +400,12 @@ impl ClipboardStore {
     /// uncancelled paste reaches this, so a cancelled or partially failed paste
     /// keeps its state and the user can simply try again.
     pub fn consume(&self, session: SessionId) {
-        match self.load() {
+        let _lock = self.acquire_state_lock();
+        match self.load_inner(false) {
             ClipboardState::Copied {
                 session: current, ..
             } if current == session => {
-                self.clear();
+                self.clear_unlocked();
                 log_info!("copy state consumed after a successful paste");
             },
             ClipboardState::Copied { .. } => {
@@ -356,17 +419,60 @@ impl ClipboardStore {
         }
     }
 
+    fn try_lock_state(&self) -> Option<PasteLock> {
+        let path = self.state_lock_path();
+        if let Some(age) = lock_age(&path)
+            && age > STATE_LOCK_STALE_AFTER
+        {
+            log_warn!("reclaiming a stale clipboard state lock");
+            let _ = std::fs::remove_file(&path);
+        }
+
+        let mut options = OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        options.mode(0o600);
+
+        match options.open(&path) {
+            Ok(mut file) => {
+                let _ = write!(file, "{}", std::process::id());
+                Some(PasteLock { path })
+            },
+            Err(_) => None,
+        }
+    }
+
+    fn acquire_state_lock(&self) -> anyhow::Result<PasteLock> {
+        for _ in 0..STATE_LOCK_ATTEMPTS {
+            if let Some(lock) = self.try_lock_state() {
+                return Ok(lock);
+            }
+            std::thread::sleep(STATE_LOCK_RETRY_DELAY);
+        }
+        anyhow::bail!(
+            "timed out waiting for another mcopy process to finish updating the clipboard state"
+        )
+    }
+
     /// Take the single-flight paste lock.
     ///
     /// Returns `None` when another paste already holds it. Prevents two
     /// right-click Paste invocations from racing into the same destination.
     pub fn try_lock_paste(&self) -> Option<PasteLock> {
-        let path = self.lock_path();
+        self.try_lock(self.lock_path()).ok().flatten()
+    }
 
+    /// Classic Explorer invokes one process per item. Share one error window
+    /// across that selection, independently of any paste in progress.
+    pub fn try_lock_copy_notice(&self) -> std::io::Result<Option<PasteLock>> {
+        self.try_lock(self.dir.join("copy-notice.lock"))
+    }
+
+    fn try_lock(&self, path: PathBuf) -> std::io::Result<Option<PasteLock>> {
         if let Some(age) = lock_age(&path)
             && age > LOCK_STALE_AFTER
         {
-            log_warn!("reclaiming a stale paste lock");
+            log_warn!("reclaiming stale lock {}", path.display());
             let _ = std::fs::remove_file(&path);
         }
 
@@ -380,12 +486,12 @@ impl ClipboardStore {
         match options.open(&path) {
             Ok(mut file) => {
                 let _ = write!(file, "{}", std::process::id());
-                Some(PasteLock { path })
+                Ok(Some(PasteLock { path }))
             },
-            Err(error) => {
-                log_debug!("paste lock is held: {error}");
-                None
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                Ok(None)
             },
+            Err(error) => Err(error),
         }
     }
 }
@@ -414,43 +520,141 @@ impl Drop for PasteLock {
     }
 }
 
+#[cfg(windows)]
+fn replace_file(from: &Path, to: &Path) -> std::io::Result<()> {
+    use std::iter::once;
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::{
+        MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH, MoveFileExW,
+    };
+
+    let src: Vec<u16> = from.as_os_str().encode_wide().chain(once(0)).collect();
+    let dst: Vec<u16> = to.as_os_str().encode_wide().chain(once(0)).collect();
+    // SAFETY: `src` and `dst` are valid NUL-terminated UTF-16 strings that
+    // remain alive for the duration of the synchronous Win32 call.
+    let ok = unsafe {
+        MoveFileExW(
+            src.as_ptr(),
+            dst.as_ptr(),
+            MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
+        )
+    };
+    if ok == 0 {
+        Err(std::io::Error::last_os_error())
+    } else {
+        Ok(())
+    }
+}
+
+#[cfg(not(windows))]
+fn replace_file(from: &Path, to: &Path) -> std::io::Result<()> {
+    std::fs::rename(from, to)
+}
+
 /// On-disk representation.
 ///
-/// A tiny line-oriented format rather than JSON, to avoid a serialization
-/// dependency for three fields. Paths cannot contain a newline on any supported
-/// platform, so one path per line is unambiguous.
+/// Serialized as JSON so paths containing newlines or spaces on Unix survive
+/// losslessly. Also reads the 0.3.1 line-oriented `mcopy-clipboard-v3` format
+/// so an in-flight copy survives an upgrade without breaking.
 struct PayloadRecord {
     items: Vec<PathBuf>,
     created: SystemTime,
     session: SessionId,
 }
 
-impl PayloadRecord {
-    const HEADER: &'static str = "mcopy-clipboard-v3";
+#[derive(Serialize, Deserialize)]
+#[serde(untagged)]
+enum StoredPath {
+    Utf8(String),
+    Bytes(Vec<u8>),
+}
 
-    fn render(&self) -> String {
+impl StoredPath {
+    fn from_path(path: &Path) -> Self {
+        match path.to_str() {
+            Some(s) => Self::Utf8(s.to_owned()),
+            None => {
+                #[cfg(unix)]
+                {
+                    Self::Bytes(path.as_os_str().as_bytes().to_vec())
+                }
+                #[cfg(not(unix))]
+                {
+                    Self::Utf8(path.to_string_lossy().into_owned())
+                }
+            },
+        }
+    }
+
+    fn into_path(self) -> PathBuf {
+        match self {
+            Self::Utf8(s) => PathBuf::from(s),
+            Self::Bytes(bytes) => {
+                #[cfg(unix)]
+                {
+                    PathBuf::from(std::ffi::OsString::from_vec(bytes))
+                }
+                #[cfg(not(unix))]
+                {
+                    PathBuf::from(String::from_utf8_lossy(&bytes).into_owned())
+                }
+            },
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+struct JsonPayload {
+    version: u32,
+    session: u64,
+    created: u64,
+    items: Vec<StoredPath>,
+}
+
+impl PayloadRecord {
+    const VERSION: u32 = 3;
+    const LEGACY_HEADER: &'static str = "mcopy-clipboard-v3";
+
+    fn render(&self) -> anyhow::Result<String> {
         let created = self
             .created
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default()
             .as_secs();
 
-        let mut out = format!(
-            "{}\nsession={}\ncreated={}\n",
-            Self::HEADER,
-            self.session.0,
-            created
-        );
-        for item in &self.items {
-            out.push_str(&item.to_string_lossy());
-            out.push('\n');
-        }
-        out
+        let json = JsonPayload {
+            version: Self::VERSION,
+            session: self.session.0,
+            created,
+            items: self
+                .items
+                .iter()
+                .map(|p| StoredPath::from_path(p))
+                .collect(),
+        };
+        Ok(serde_json::to_string(&json)?)
     }
 
     fn parse(raw: &str) -> Option<Self> {
+        if let Ok(json) = serde_json::from_str::<JsonPayload>(raw) {
+            if json.version != Self::VERSION {
+                return None;
+            }
+            let items: Vec<PathBuf> =
+                json.items.into_iter().map(StoredPath::into_path).collect();
+            return Some(Self {
+                items,
+                created: UNIX_EPOCH + Duration::from_secs(json.created),
+                session: SessionId(json.session),
+            });
+        }
+
+        Self::parse_legacy_v3(raw)
+    }
+
+    fn parse_legacy_v3(raw: &str) -> Option<Self> {
         let mut lines = raw.lines();
-        if lines.next()? != Self::HEADER {
+        if lines.next()? != Self::LEGACY_HEADER {
             return None;
         }
 
@@ -750,15 +954,75 @@ mod tests {
             session: SessionId(42),
         };
 
-        let parsed = PayloadRecord::parse(&record.render()).expect("parses");
+        let rendered = record.render().expect("renders");
+        let parsed = PayloadRecord::parse(&rendered).expect("parses");
         assert_eq!(parsed.items, record.items);
         assert_eq!(parsed.created, record.created);
         assert_eq!(parsed.session, record.session);
     }
 
     #[test]
+    fn payload_round_trips_a_filename_containing_a_newline() {
+        let record = PayloadRecord {
+            items: vec![PathBuf::from("/tmp/line1\nline2.txt")],
+            created: UNIX_EPOCH + Duration::from_secs(1_700_000_000),
+            session: SessionId(7),
+        };
+
+        let rendered = record.render().expect("renders");
+        let parsed = PayloadRecord::parse(&rendered).expect("parses");
+        assert_eq!(parsed.items, record.items);
+    }
+
+    #[test]
+    fn legacy_line_v3_payload_is_still_accepted() {
+        let legacy =
+            "mcopy-clipboard-v3\nsession=42\ncreated=1700000000\n/tmp/a b\n";
+        let parsed = PayloadRecord::parse(legacy).expect("parses legacy v3");
+        assert_eq!(parsed.items, vec![PathBuf::from("/tmp/a b")]);
+        assert_eq!(parsed.session, SessionId(42));
+    }
+
+    #[test]
     fn a_payload_from_an_unknown_version_is_rejected() {
         assert!(PayloadRecord::parse("mcopy-clipboard-v2\n/tmp/a\n").is_none());
+        assert!(
+            PayloadRecord::parse(
+                r#"{"version":2,"session":1,"created":0,"items":[]}"#
+            )
+            .is_none()
+        );
         assert!(PayloadRecord::parse("").is_none());
+    }
+
+    #[test]
+    fn concurrent_appends_do_not_drop_items() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let store_dir = dir.path().join("state");
+        let mut files = Vec::new();
+        for i in 0..8 {
+            let p = dir.path().join(format!("f{i}.txt"));
+            std::fs::write(&p, b"x").unwrap();
+            files.push(p);
+        }
+
+        let handles: Vec<_> = files
+            .iter()
+            .cloned()
+            .map(|file| {
+                let store_dir = store_dir.clone();
+                std::thread::spawn(move || {
+                    let store = ClipboardStore::at(store_dir);
+                    store.append(&[file], SESSION_WINDOW).unwrap();
+                })
+            })
+            .collect();
+
+        for handle in handles {
+            handle.join().expect("worker panicked");
+        }
+
+        let loaded = ClipboardStore::at(store_dir).load();
+        assert_eq!(loaded.items().len(), 8);
     }
 }

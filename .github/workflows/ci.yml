@@ -62,6 +62,32 @@ jobs:
       - name: Test
         run: cargo test --locked
 
+      - name: Validate Explorer DLL, sparse MSIX and installer layout
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          ./scripts/package-explorer.ps1 -Configuration debug
+          choco install innosetup --no-progress -y
+          if ($LASTEXITCODE) { throw 'Inno Setup installation failed.' }
+          # Compile the signed-build layout with test files. Never publish it.
+          . ./scripts/WindowsSigning.ps1
+          $iscc = Get-McopyInnoCompiler
+          & $iscc /DModernExplorer /DAppVersion=0.0.1 /Qp packaging\windows\mcopy.iss
+          if ($LASTEXITCODE) { throw 'Inno Setup compilation failed.' }
+
+      - name: Lint Microsoft Store build
+        if: runner.os == 'Windows'
+        run: cargo clippy --locked --all-targets --features microsoft-store -- -D warnings
+
+      - name: Test Microsoft Store build
+        if: runner.os == 'Windows'
+        run: cargo test --locked --features microsoft-store
+
+      - name: Validate full Microsoft Store MSIX
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./scripts/package-store.ps1
+
       # The GUI cannot be exercised on a headless runner, but the CLI paths can:
       # this catches a binary that fails to start at all.
       - name: Smoke-test the CLI

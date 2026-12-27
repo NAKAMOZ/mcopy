@@ -4,7 +4,7 @@ path = "src/main.rs"
 
 [package]
 name = "mcopy"
-version = "0.3.1"
+version = "1.0.0"
 edition = "2024"
 rust-version = "1.85"
 authors = ["Nevzat ÇELİKKANAT"]
@@ -17,16 +17,32 @@ keywords = ["copy", "file-manager", "clipboard", "context-menu", "gui"]
 categories = ["command-line-utilities", "filesystem"]
 exclude = ["/dist", "/packaging", "/scripts", "/docs", "/.github"]
 
+[features]
+microsoft-store = ["dep:windows"]
+
+# Keep the Store-only executable separate from the Inno Setup input.
+[profile.store]
+inherits = "release"
+
 [dependencies]
 # Core dependencies (cross-platform)
 clap = { version = "4.6.5", features = ["derive"] }
 futures = "0.3.33"
 indicatif = "0.18.6"
 num_cpus = "1.17.0"
-tokio = { version = "1.53.1", features = ["full"] }
+tokio = { version = "1.53.1", features = [
+    "rt-multi-thread",
+    "fs",
+    "io-util",
+    "macros",
+    "net",
+    "sync",
+    "time",
+] }
 anyhow = "1.0.104"
 arboard = "3.6.1"  # Cross-platform clipboard
 dirs = "6.0.0"       # Per-user dir resolution (home, runtime, local data)
+tempfile = "3.27.0"  # Stage replacements next to the destination
 
 # Update checking. rustls rather than native-tls on purpose: linking the
 # system OpenSSL would add a runtime .so dependency the AppImage does not
@@ -48,10 +64,12 @@ gpui = "0.2.2"
 
 # Windows-specific dependencies
 [target.'cfg(windows)'.dependencies]
+windows = { version = "0.61", features = ["Storage"], optional = true }
 winreg = "0.55"
 is_elevated = "0.1"
 windows-sys = { version = "0.61", features = [
     "Win32_Foundation",
+    "Win32_Storage_FileSystem",
     "Win32_System_Registry",
     "Win32_System_Threading",
     "Win32_UI_Shell",
@@ -61,7 +79,3 @@ windows-sys = { version = "0.61", features = [
 # Windows build dependencies
 [target.'cfg(windows)'.build-dependencies]
 embed-resource = "2.4"
-
-# Test-only. Nothing here ships in the binary.
-[dev-dependencies]
-tempfile = "3.27.0"

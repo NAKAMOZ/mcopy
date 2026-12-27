@@ -39,16 +39,23 @@ fn main() -> anyhow::Result<()> {
 
 async fn dispatch(args: Args) -> anyhow::Result<()> {
     match args.command {
+        #[cfg(not(mcopy_store))]
         Some(Commands::ShellInstall) => commands::run_shell_install(),
+        #[cfg(not(mcopy_store))]
         Some(Commands::ShellUninstall { all_users }) => {
             commands::run_shell_uninstall(all_users)
         },
-        Some(Commands::Copy { paths, append }) => {
-            commands::run_copy(&paths, append)
-        },
+        Some(Commands::Copy {
+            paths,
+            append,
+            shell,
+        }) => commands::run_copy(&paths, append, shell),
         Some(Commands::Clear) => commands::run_clear(),
         Some(Commands::Status) => commands::run_status(),
-        Some(Commands::Paste { target }) => commands::run_paste(target).await,
+        Some(Commands::Paste { target }) => {
+            commands::run_paste(target, args.concurrency, args.on_conflict)
+                .await
+        },
         None => commands::dispatch_default(args).await,
     }
 }

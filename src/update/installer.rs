@@ -179,25 +179,5 @@ pub fn open_releases_page() -> anyhow::Result<()> {
     const RELEASES_URL: &str =
         "https://github.com/NAKAMOZ/mcopy/releases/latest";
 
-    #[cfg(target_os = "windows")]
-    {
-        // `start` is a cmd builtin, not an executable.
-        std::process::Command::new("cmd")
-            .args(["/C", "start", "", RELEASES_URL])
-            .spawn()?;
-    }
-    #[cfg(target_os = "macos")]
-    {
-        std::process::Command::new("/usr/bin/open")
-            .arg(RELEASES_URL)
-            .spawn()?;
-    }
-    #[cfg(target_os = "linux")]
-    {
-        std::process::Command::new("xdg-open")
-            .arg(RELEASES_URL)
-            .spawn()?;
-    }
-
-    Ok(())
+    crate::util::open_with_system(RELEASES_URL)
 }

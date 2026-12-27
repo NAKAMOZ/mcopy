@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
+    xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
+    xmlns:uap10="http://schemas.microsoft.com/appx/manifest/uap/windows10/10"
+    xmlns:desktop4="http://schemas.microsoft.com/appx/manifest/desktop/windows10/4"
+    xmlns:desktop5="http://schemas.microsoft.com/appx/manifest/desktop/windows10/5"
+    xmlns:desktop10="http://schemas.microsoft.com/appx/manifest/desktop/windows10/10"
+    xmlns:com="http://schemas.microsoft.com/appx/manifest/com/windows10"
+    xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
+    IgnorableNamespaces="uap uap10 desktop4 desktop5 desktop10 com rescap">
+  <Identity Name="io.github.nakamoz.mcopy" Publisher="CN=NAKAMOZ" Version="1.0.0.0" ProcessorArchitecture="x64"/>
+  <Properties>
+    <DisplayName>mcopy</DisplayName>
+    <PublisherDisplayName>NAKAMOZ</PublisherDisplayName>
+    <Logo>Logo.png</Logo>
+    <uap10:AllowExternalContent>true</uap10:AllowExternalContent>
+  </Properties>
+  <Dependencies>
+    <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.22000.0" MaxVersionTested="10.0.26100.0"/>
+  </Dependencies>
+  <Resources><Resource Language="en-US"/></Resources>
+  <Applications>
+    <Application Id="mcopy" Executable="mcopy.exe" uap10:TrustLevel="mediumIL" uap10:RuntimeBehavior="win32App">
+      <uap:VisualElements DisplayName="mcopy" Description="Copy files and folders"
+          AppListEntry="none" BackgroundColor="transparent"
+          Square150x150Logo="Logo.png" Square44x44Logo="Logo.png"/>
+      <Extensions>
+        <com:Extension Category="windows.comServer">
+          <com:ComServer>
+            <com:SurrogateServer DisplayName="mcopy">
+              <com:Class Id="72ACFD1F-42F1-4FB8-9075-FEB3A865272C" Path="mcopyExplorer.dll" ThreadingModel="STA"/>
+              <com:Class Id="36D237A3-A30E-441E-AFB7-6C48591E603B" Path="mcopyExplorer.dll" ThreadingModel="STA"/>
+              <com:Class Id="521AE682-ADDC-4940-A2A4-E22336E168C8" Path="mcopyExplorer.dll" ThreadingModel="STA"/>
+            </com:SurrogateServer>
+          </com:ComServer>
+        </com:Extension>
+        <desktop4:Extension Category="windows.fileExplorerContextMenus">
+          <desktop4:FileExplorerContextMenus>
+            <desktop5:ItemType Type="*">
+              <desktop5:Verb Id="mcopyCopy" Clsid="72ACFD1F-42F1-4FB8-9075-FEB3A865272C"/>
+            </desktop5:ItemType>
+            <desktop5:ItemType Type="Directory">
+              <desktop5:Verb Id="mcopyCopy" Clsid="72ACFD1F-42F1-4FB8-9075-FEB3A865272C"/>
+              <desktop5:Verb Id="mcopyPaste" Clsid="36D237A3-A30E-441E-AFB7-6C48591E603B"/>
+            </desktop5:ItemType>
+            <desktop10:ItemType Type="Drive">
+              <desktop10:Verb Id="mcopyPasteDrive" Clsid="36D237A3-A30E-441E-AFB7-6C48591E603B"/>
+            </desktop10:ItemType>
+            <desktop5:ItemType Type="Directory\Background">
+              <desktop5:Verb Id="mcopyPasteHere" Clsid="521AE682-ADDC-4940-A2A4-E22336E168C8"/>
+            </desktop5:ItemType>
+          </desktop4:FileExplorerContextMenus>
+        </desktop4:Extension>
+      </Extensions>
+    </Application>
+  </Applications>
+  <Capabilities><rescap:Capability Name="runFullTrust"/></Capabilities>
+</Package>

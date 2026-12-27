@@ -1,4 +1,5 @@
 use crate::calculate_concurrency;
+use crate::copy::CopyErrorKind;
 use futures::{StreamExt, stream};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -9,6 +10,8 @@ pub struct CopyItem {
     pub src: PathBuf,
     pub dst: PathBuf,
     pub kind: CopyItemKind,
+    /// Byte size of the source file (`0` for directories, symlinks, and errors).
+    pub size: u64,
 }
 
 #[derive(Clone, Debug)]
@@ -19,14 +22,22 @@ pub enum CopyItemKind {
         target: PathBuf,
         target_is_dir: bool,
     },
+    /// A source directory or entry that could not be read during planning.
+    /// Recorded as an item so the copy queue surfaces it as a per-item failure
+    /// instead of aborting the whole tree walk.
+    Unreadable {
+        error_kind: CopyErrorKind,
+        message: String,
+    },
 }
 
 impl CopyItem {
-    fn file(src: PathBuf, dst: PathBuf) -> Self {
+    fn file(src: PathBuf, dst: PathBuf, size: u64) -> Self {
         Self {
             src,
             dst,
             kind: CopyItemKind::File,
+            size,
         }
     }
 
@@ -35,6 +46,7 @@ impl CopyItem {
             src,
             dst,
             kind: CopyItemKind::Directory,
+            size: 0,
         }
     }
 
@@ -51,6 +63,24 @@ impl CopyItem {
                 target,
                 target_is_dir,
             },
+            size: 0,
+        }
+    }
+
+    fn unreadable(
+        src: PathBuf,
+        dst: PathBuf,
+        error_kind: CopyErrorKind,
+        message: String,
+    ) -> Self {
+        Self {
+            src,
+            dst,
+            kind: CopyItemKind::Unreadable {
+                error_kind,
+                message,
+            },
+            size: 0,
         }
     }
 }
@@ -63,10 +93,16 @@ pub async fn collect_files(
     // Check whether the source is a file or a directory.
     let metadata = fs::symlink_metadata(src_root).await?;
 
-    let dst_path = match src_root.file_name() {
+    let mut dst_path = match src_root.file_name() {
         Some(src_name) => dst_root.join(src_name),
         None => dst_root.to_path_buf(),
     };
+
+    // Pasting an item into its own parent directory would otherwise map `dst`
+    // right back onto `src` and truncate or overwrite the source in place.
+    if is_same_existing_path(src_root, &dst_path) {
+        dst_path = unique_copy_destination(&dst_path, metadata.is_dir());
+    }
 
     if metadata.file_type().is_symlink() {
         let target = fs::read_link(src_root).await?;
@@ -85,7 +121,11 @@ pub async fn collect_files(
 
     // Copy a single file directly.
     if metadata.is_file() {
-        return Ok(vec![CopyItem::file(src_root.to_path_buf(), dst_path)]);
+        return Ok(vec![CopyItem::file(
+            src_root.to_path_buf(),
+            dst_path,
+            metadata.len(),
+        )]);
     }
 
     // Walk directory contents recursively, reading each tree level with bounded
@@ -108,16 +148,14 @@ pub async fn collect_files(
 
     while !current_level.is_empty() {
         // Read every directory at this level concurrently.
-        let level_results: Vec<anyhow::Result<DirContents>> =
-            stream::iter(current_level)
-                .map(|(src, dst)| read_dir_contents(src, dst))
-                .buffer_unordered(concurrency)
-                .collect()
-                .await;
+        let level_results: Vec<DirContents> = stream::iter(current_level)
+            .map(|(src, dst)| read_dir_contents(src, dst))
+            .buffer_unordered(concurrency)
+            .collect()
+            .await;
 
         let mut next_level = Vec::new();
         for contents in level_results {
-            let contents = contents?;
             result.extend(contents.items);
             next_level.extend(contents.subdirs);
         }
@@ -128,6 +166,55 @@ pub async fn collect_files(
     Ok(result)
 }
 
+fn is_same_existing_path(src: &Path, dst: &Path) -> bool {
+    let (Ok(canon_src), Ok(canon_dst)) =
+        (src.canonicalize(), dst.canonicalize())
+    else {
+        return false;
+    };
+    canon_src == canon_dst
+}
+
+/// Build a non-colliding sibling name (`file - Copy.ext`, `file - Copy (2).ext`).
+pub fn unique_copy_destination(path: &Path, is_dir: bool) -> PathBuf {
+    let parent = path.parent().unwrap_or_else(|| Path::new(""));
+    let file_name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "copy".to_string());
+
+    let (stem, ext) = if is_dir {
+        (file_name.as_str(), None)
+    } else {
+        match (
+            path.file_stem().and_then(|s| s.to_str()),
+            path.extension().and_then(|e| e.to_str()),
+        ) {
+            (Some(stem), Some(ext)) if !stem.is_empty() => (stem, Some(ext)),
+            _ => (file_name.as_str(), None),
+        }
+    };
+
+    for attempt in 1usize.. {
+        let candidate_name = match (attempt, ext) {
+            (1, Some(ext)) => format!("{stem} - Copy.{ext}"),
+            (1, None) => format!("{stem} - Copy"),
+            (n, Some(ext)) => format!("{stem} - Copy ({n}).{ext}"),
+            (n, None) => format!("{stem} - Copy ({n})"),
+        };
+        let candidate = parent.join(candidate_name);
+        if fs_missing(&candidate) {
+            return candidate;
+        }
+    }
+
+    path.to_path_buf()
+}
+
+fn fs_missing(path: &Path) -> bool {
+    std::fs::symlink_metadata(path).is_err()
+}
+
 /// Files and subdirectories discovered in a single directory.
 struct DirContents {
     items: Vec<CopyItem>,
@@ -135,21 +222,55 @@ struct DirContents {
 }
 
 /// Read one directory, mapping each entry's source path to its destination.
-async fn read_dir_contents(
-    src: PathBuf,
-    dst: PathBuf,
-) -> anyhow::Result<DirContents> {
+async fn read_dir_contents(src: PathBuf, dst: PathBuf) -> DirContents {
     let mut items = Vec::new();
     let mut subdirs = Vec::new();
-    let mut dir = fs::read_dir(&src).await?;
+    let mut dir = match fs::read_dir(&src).await {
+        Ok(dir) => dir,
+        Err(error) => {
+            items.push(CopyItem::unreadable(
+                src,
+                dst,
+                CopyErrorKind::classify(&error),
+                error.to_string(),
+            ));
+            return DirContents { items, subdirs };
+        },
+    };
 
-    while let Some(entry) = dir.next_entry().await? {
+    loop {
+        let entry = match dir.next_entry().await {
+            Ok(Some(entry)) => entry,
+            Ok(None) => break,
+            Err(error) => {
+                items.push(CopyItem::unreadable(
+                    src.clone(),
+                    dst.clone(),
+                    CopyErrorKind::classify(&error),
+                    error.to_string(),
+                ));
+                break;
+            },
+        };
+
         let entry_path = entry.path();
-        let file_type = entry.file_type().await?;
-        let dst_entry =
-            dst.join(entry_path.file_name().ok_or_else(|| {
-                anyhow::anyhow!("Could not read the entry name")
-            })?);
+        let file_type = match entry.file_type().await {
+            Ok(ft) => ft,
+            Err(error) => {
+                items.push(CopyItem::unreadable(
+                    entry_path,
+                    dst.clone(),
+                    CopyErrorKind::classify(&error),
+                    error.to_string(),
+                ));
+                continue;
+            },
+        };
+
+        let Some(name) = entry_path.file_name() else {
+            continue;
+        };
+        let dst_entry = dst.join(name);
 
         if file_type.is_dir() {
             items.push(CopyItem::directory(
@@ -158,9 +279,21 @@ async fn read_dir_contents(
             ));
             subdirs.push((entry_path, dst_entry));
         } else if file_type.is_file() {
-            items.push(CopyItem::file(entry_path, dst_entry));
+            let size = entry.metadata().await.map(|m| m.len()).unwrap_or(0);
+            items.push(CopyItem::file(entry_path, dst_entry, size));
         } else if file_type.is_symlink() {
-            let target = fs::read_link(&entry_path).await?;
+            let target = match fs::read_link(&entry_path).await {
+                Ok(target) => target,
+                Err(error) => {
+                    items.push(CopyItem::unreadable(
+                        entry_path,
+                        dst_entry,
+                        CopyErrorKind::classify(&error),
+                        error.to_string(),
+                    ));
+                    continue;
+                },
+            };
             let target_is_dir = fs::metadata(&entry_path)
                 .await
                 .map(|metadata| metadata.is_dir())
@@ -175,25 +308,72 @@ async fn read_dir_contents(
         }
     }
 
-    Ok(DirContents { items, subdirs })
+    DirContents { items, subdirs }
 }
 
-/// Create destination directories ahead of time.
+/// Create destination directories ahead of time with bounded concurrency.
 pub async fn precreate_directories(items: &[CopyItem]) -> anyhow::Result<()> {
     let unique_dirs: HashSet<PathBuf> = items
         .iter()
+        .filter(|item| !matches!(item.kind, CopyItemKind::Unreadable { .. }))
         .filter_map(|item| item.dst.parent().map(|p| p.to_path_buf()))
         .collect();
 
-    let tasks: Vec<_> = unique_dirs
-        .into_iter()
+    let concurrency = calculate_concurrency(None);
+    let results: Vec<std::io::Result<()>> = stream::iter(unique_dirs)
         .map(|dir| async move { fs::create_dir_all(&dir).await })
-        .collect();
+        .buffer_unordered(concurrency)
+        .collect()
+        .await;
 
-    futures::future::join_all(tasks)
-        .await
-        .into_iter()
-        .collect::<Result<Vec<_>, _>>()?;
+    for res in results {
+        res?;
+    }
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn pasting_a_file_into_its_own_folder_renames_instead_of_overwriting()
+    {
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("notes.txt");
+        std::fs::write(&src, b"keep me").unwrap();
+
+        let items = collect_files(&src, dir.path()).await.unwrap();
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].dst, dir.path().join("notes - Copy.txt"));
+        assert_eq!(items[0].size, 7);
+    }
+
+    #[tokio::test]
+    async fn unique_copy_destination_increments_when_copy_already_exists() {
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("notes.txt");
+        let first_copy = dir.path().join("notes - Copy.txt");
+        std::fs::write(&src, b"1").unwrap();
+        std::fs::write(&first_copy, b"2").unwrap();
+
+        let items = collect_files(&src, dir.path()).await.unwrap();
+        assert_eq!(items[0].dst, dir.path().join("notes - Copy (2).txt"));
+    }
+
+    #[tokio::test]
+    async fn pasting_a_folder_into_its_parent_uses_copy_suffix() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("project.v1");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("a.txt"), b"hi").unwrap();
+
+        let items = collect_files(&folder, dir.path()).await.unwrap();
+        assert_eq!(items[0].dst, dir.path().join("project.v1 - Copy"));
+        assert_eq!(
+            items[1].dst,
+            dir.path().join("project.v1 - Copy").join("a.txt")
+        );
+    }
 }

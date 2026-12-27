@@ -1,4 +1,4 @@
-# Platform validation checklist — 0.3.1
+# Platform validation checklist — 1.0.0
 
 Automated tests cover the state machine, the escaping rules, the window
 configuration and the shell-integration side effects. What they cannot cover is
@@ -34,13 +34,32 @@ an automated test; they are listed for completeness, not for re-testing by hand.
 
 Notes:
 
-- On Windows, the installer is per-user and installs to
-  `%LOCALAPPDATA%\Programs\mcopy`. Expect a SmartScreen warning (unsigned).
+- For Windows, test the Store MSIX on Windows 11 x64 with a standard account.
+  The download-folder checks apply only to the optional standalone installer.
+  Keep local test installers out of public releases.
 - On macOS, expect a Gatekeeper warning; use right-click ▸ Open the first time.
 - On Linux, run the AppImage directly (no install step), or extract the
   tarball and run `install.sh` to place the binary and launcher under
   `~/.local`. The _menu_ entries are per-user and register themselves:
   `install.sh` does it for the tarball, and the AppImage does it on first run.
+
+## Windows 11 menu and conflict prompts
+
+- Install the Store build. Check the version and package family with
+  `Get-AppxPackage -Name NevzatELKKANAT.mcopy`. Open mcopy from Start,
+  verify the usage instructions and run `mcopy --version` via its execution alias.
+  Check Copy on a mixed selection of files and folders, including paths with
+  spaces and Unicode names. Check Paste on a folder, its background and a drive
+  root (22H2 or newer). Test with the clipboard empty and populated.
+- For the Store build, uninstall from Settings and verify both Explorer verbs
+  and the execution alias disappear. For the optional standalone build, check
+  `io.github.nakamoz.mcopy` and test `shell-uninstall` and `shell-install` twice.
+- Paste a folder containing several conflicts. Compare both paths and sizes,
+  try each action, close a prompt, then use Apply to all. Check the destination
+  contents. Cancel while a prompt is open and confirm both windows close.
+- Run `mcopy copy --append --shell -- missing-file` twice with a nonexistent
+  source and the first window still open. Confirm only one notice appears.
+  Repeat without `--shell` and check for a nonzero exit with no window.
 
 ## Theme
 
@@ -74,8 +93,14 @@ finishes instantly cannot demonstrate rows 14–20.
 
 ## Updates
 
-The prompt only appears when a newer release exists, so testing it needs either
-a pre-release tag or a temporarily lowered `version` in `Cargo.toml`.
+For Store installs, check that a bare launch opens instructions without
+contacting GitHub. Install a higher MSIX version through a Store flight and
+verify the same package family, one Explorer registration, the updated CLI
+version and a usable copy session after the update. Verify a WinGet install
+from `msstore` on a clean machine after the product is public.
+
+The following checks apply to standalone builds. Testing the prompt needs
+a newer GitHub release.
 
 | #   | Check                                                                                   | Windows | macOS | Linux |
 | --- | --------------------------------------------------------------------------------------- | ------- | ----- | ----- |

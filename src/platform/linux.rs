@@ -10,7 +10,7 @@
 //! the risk of corrupting a user's action list; Thunar is documented as
 //! unsupported instead.
 
-use super::{ContextMenu, ContextMenuInstallState, PasteVisibility};
+use super::{ContextMenu, ContextMenuInstallState, PasteVisibility, home_dir};
 use crate::log_info;
 use crate::platform::state::CURRENT_VERSION;
 use crate::util::shell::{
@@ -130,16 +130,6 @@ impl ContextMenu for LinuxMenu {
     }
 }
 
-/// Resolve the user's home directory via `dirs` (handles edge cases more
-/// robustly than reading `$HOME`, and matches how Windows resolves paths).
-fn home_dir() -> anyhow::Result<String> {
-    dirs::home_dir()
-        .map(|p| p.to_string_lossy().into_owned())
-        .ok_or_else(|| {
-            anyhow::anyhow!("Could not determine the home directory")
-        })
-}
-
 fn write_install_metadata(home: &str, exe_path: &str) -> anyhow::Result<()> {
     let support_dir = PathBuf::from(home).join(SUPPORT_DIR);
     fs::create_dir_all(&support_dir)?;
@@ -186,9 +176,7 @@ fn install_nautilus_copy_script(
         "#!/bin/sh\n\
          # mcopy - copy the selected files and folders\n\
          set -eu\n\
-         for arg in \"$@\"; do\n\
-         \t{exe} copy --append \"$arg\"\n\
-         done\n",
+         {exe} copy --append --shell -- \"$@\"\n",
         exe = quote_posix(exe_path)
     );
 
@@ -261,7 +249,7 @@ fn write_dolphin_service(
          [Desktop Action mcopy_copy]\n\
          Name={copy_name}\n\
          Icon=edit-copy\n\
-         Exec={exe} copy --append %F\n",
+         Exec={exe} copy --append --shell -- %F\n",
         copy_name = escape_desktop_value("Copy with mcopy"),
     );
 

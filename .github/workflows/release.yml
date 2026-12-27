@@ -1,15 +1,8 @@
 name: release
 
-# Build release artifacts on native GitHub-hosted runners and attach the
-# packaged installers to a GitHub Release.
-#
-# Each platform ships a real installer, so the downloaded file is no longer
-# required once installation finishes:
-#   Windows  mcopy-setup-<version>-x86_64.exe        (Inno Setup, per-user, no UAC)
-#   macOS    mcopy-<version>.pkg / .dmg              (pkgbuild / hdiutil)
-#   Linux    mcopy-<version>-x86_64.AppImage + .tar.gz (appimagetool)
-#
-# Code signing / notarization is out of scope; see the release notes.
+# Windows ships through Microsoft Store. The MSIX is a Partner Center input.
+# GitHub Releases carry macOS and Linux packages. A standalone Windows installer
+# is optional and has its own signing configuration.
 
 on:
   push:
@@ -129,8 +122,21 @@ jobs:
       - name: Test
         run: cargo test --locked
 
+      - name: Lint Microsoft Store build
+        if: runner.os == 'Windows'
+        run: cargo clippy --locked --all-targets --features microsoft-store -- -D warnings
+
+      - name: Test Microsoft Store build
+        if: runner.os == 'Windows'
+        run: cargo test --locked --features microsoft-store
+
   build:
+    permissions:
+      contents: read
+      actions: read
     needs: [release-context, test]
+    env:
+      STANDALONE_WINDOWS: ${{ matrix.name == 'windows' && vars.MCOPY_STANDALONE_WINDOWS == 'true' }}
     strategy:
       fail-fast: false
       matrix:
@@ -172,22 +178,162 @@ jobs:
             libvulkan-dev libssl-dev pkg-config \
             appstream desktop-file-utils
 
-      - name: Build (release)
-        run: cargo build --release --locked
-
-      - name: Install Inno Setup
-        if: matrix.name == 'windows'
-        run: choco install innosetup --no-progress -y
-
-      - name: Package Windows installer
+      - name: Package Microsoft Store MSIX
         if: matrix.name == 'windows'
         shell: pwsh
-        run: ./scripts/package-windows.ps1 -SkipBuild
+        run: ./scripts/package-store.ps1
+
+      - name: Save MSIX for Partner Center
+        if: matrix.name == 'windows'
+        uses: actions/upload-artifact@v7
+        with:
+          name: partner-center-msix
+          path: dist/store/*.msix
+          if-no-files-found: error
+
+      - name: Build (release)
+        if: matrix.name == 'linux' || env.STANDALONE_WINDOWS == 'true'
+        run: cargo build --release --locked
+
+      - name: Build universal macOS binary
+        if: matrix.name == 'macos'
+        run: |
+          rustup target add aarch64-apple-darwin x86_64-apple-darwin
+          cargo build --release --locked --target aarch64-apple-darwin
+          cargo build --release --locked --target x86_64-apple-darwin
+          mkdir -p target/release
+          lipo -create \
+            target/aarch64-apple-darwin/release/mcopy \
+            target/x86_64-apple-darwin/release/mcopy \
+            -output target/release/mcopy-universal
+
+      - name: Install Inno Setup
+        if: env.STANDALONE_WINDOWS == 'true'
+        run: choco install innosetup --no-progress -y
+
+      - name: Build the Windows payload with the SignPath publisher
+        if: env.STANDALONE_WINDOWS == 'true' && vars.MCOPY_WINDOWS_SIGNING == 'signpath'
+        shell: pwsh
+        env:
+          PUBLISHER: ${{ vars.SIGNPATH_PUBLISHER }}
+          ORGANIZATION: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          PROJECT: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          POLICY: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
+        run: |
+          if (!$env:PUBLISHER -or !$env:ORGANIZATION -or !$env:PROJECT -or !$env:POLICY) {
+            throw 'Missing SignPath configuration. See docs/WINDOWS-SIGNING.md.'
+          }
+          ./scripts/package-explorer.ps1 -Publisher $env:PUBLISHER
+
+      - name: Upload Windows app files for signing
+        if: env.STANDALONE_WINDOWS == 'true' && vars.MCOPY_WINDOWS_SIGNING == 'signpath'
+        id: unsigned-app
+        uses: actions/upload-artifact@v7
+        with:
+          name: signing-input-app
+          path: |
+            target/explorer/mcopy.exe
+            target/explorer/mcopyExplorer.dll
+            target/explorer/mcopy.msix
+          retention-days: 1
+          if-no-files-found: error
+
+      - name: Submit Windows app files to SignPath
+        if: env.STANDALONE_WINDOWS == 'true' && vars.MCOPY_WINDOWS_SIGNING == 'signpath'
+        uses: SignPath/github-action-submit-signing-request@v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
+          artifact-configuration-slug: mcopy-app
+          github-artifact-id: ${{ steps.unsigned-app.outputs.artifact-id }}
+          wait-for-completion: true
+          wait-for-completion-timeout-in-seconds: 3600
+          output-artifact-directory: target/signed-app
+          parameters: |
+            version: ${{ toJSON(needs.release-context.outputs.version) }}
+
+      - name: Verify signed Windows files and build the installer
+        if: env.STANDALONE_WINDOWS == 'true' && vars.MCOPY_WINDOWS_SIGNING == 'signpath'
+        shell: pwsh
+        env:
+          PUBLISHER: ${{ vars.SIGNPATH_PUBLISHER }}
+        run: |
+          foreach ($file in 'mcopy.exe','mcopyExplorer.dll','mcopy.msix') {
+            Copy-Item -LiteralPath "target/signed-app/$file" -Destination "target/explorer/$file" -Force
+          }
+          ./scripts/package-windows.ps1 -SkipBuild -SignedPayloadPublisher $env:PUBLISHER
+
+      - name: Upload Windows installer for signing
+        if: env.STANDALONE_WINDOWS == 'true' && vars.MCOPY_WINDOWS_SIGNING == 'signpath'
+        id: unsigned-setup
+        uses: actions/upload-artifact@v7
+        with:
+          name: signing-input-setup
+          path: |
+            dist/mcopy-setup-*-x86_64.exe
+          retention-days: 1
+          if-no-files-found: error
+
+      - name: Submit Windows installer to SignPath
+        if: env.STANDALONE_WINDOWS == 'true' && vars.MCOPY_WINDOWS_SIGNING == 'signpath'
+        uses: SignPath/github-action-submit-signing-request@v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
+          artifact-configuration-slug: mcopy-setup
+          github-artifact-id: ${{ steps.unsigned-setup.outputs.artifact-id }}
+          wait-for-completion: true
+          wait-for-completion-timeout-in-seconds: 3600
+          output-artifact-directory: target/signed-setup
+          parameters: |
+            version: ${{ toJSON(needs.release-context.outputs.version) }}
+
+      - name: Verify the signed installer before publishing
+        if: env.STANDALONE_WINDOWS == 'true' && vars.MCOPY_WINDOWS_SIGNING == 'signpath'
+        shell: pwsh
+        env:
+          VERSION: ${{ needs.release-context.outputs.version }}
+          PUBLISHER: ${{ vars.SIGNPATH_PUBLISHER }}
+        run: |
+          . ./scripts/WindowsSigning.ps1
+          $setup = "target/signed-setup/mcopy-setup-$env:VERSION-x86_64.exe"
+          Invoke-McopySigning -Files $setup -Publisher $env:PUBLISHER
+          Copy-Item -LiteralPath $setup -Destination dist -Force
+
+      - name: Package Windows installer without SignPath
+        if: env.STANDALONE_WINDOWS == 'true' && vars.MCOPY_WINDOWS_SIGNING != 'signpath'
+        shell: pwsh
+        env:
+          SIGNING_MODE: ${{ vars.MCOPY_WINDOWS_SIGNING }}
+          MCOPY_SIGNING_PFX: ${{ secrets.MCOPY_SIGNING_PFX }}
+          MCOPY_SIGNING_PASSWORD: ${{ secrets.MCOPY_SIGNING_PASSWORD }}
+          MCOPY_TIMESTAMP_URL: ${{ vars.MCOPY_TIMESTAMP_URL }}
+        run: |
+          if ($env:SIGNING_MODE) { throw 'Unknown MCOPY_WINDOWS_SIGNING value.' }
+          if (!$env:MCOPY_SIGNING_PFX) {
+            ./scripts/package-windows.ps1 -SkipBuild
+            exit 0
+          }
+          $pfx = Join-Path $env:RUNNER_TEMP 'mcopy-signing.pfx'
+          try {
+            [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:MCOPY_SIGNING_PFX))
+            $password = ConvertTo-SecureString $env:MCOPY_SIGNING_PASSWORD -AsPlainText -Force
+            $cert = Import-PfxCertificate -FilePath $pfx -CertStoreLocation Cert:\CurrentUser\My -Password $password
+            if (!$cert.HasPrivateKey) { throw 'Missing code signing key' }
+          } finally {
+            Remove-Item -LiteralPath $pfx -ErrorAction SilentlyContinue
+            Remove-Item Env:MCOPY_SIGNING_PFX, Env:MCOPY_SIGNING_PASSWORD
+          }
+          ./scripts/package-windows.ps1 -SkipBuild -CertificateThumbprint $cert.Thumbprint -TimestampUrl $env:MCOPY_TIMESTAMP_URL
 
       - name: Package macOS pkg and dmg
         if: matrix.name == 'macos'
         run: |
-          ./scripts/bundle-macos.sh
+          ./scripts/bundle-macos.sh target/release/mcopy-universal
           ./scripts/package-macos.sh
 
       - name: Package Linux AppImage and tarball
@@ -195,6 +341,7 @@ jobs:
         run: ./scripts/package-linux.sh
 
       - name: Upload packaged artifact
+        if: matrix.name != 'windows' || env.STANDALONE_WINDOWS == 'true'
         uses: actions/upload-artifact@v7
         with:
           name: mcopy-${{ matrix.name }}
@@ -247,18 +394,28 @@ jobs:
             exit 1
           fi
 
+          printf '\nWindows 11 x64 · [Microsoft Store](https://apps.microsoft.com/detail/9PNT1QPQSQBJ) (subject to Store approval and availability).\n' >> release-notes.md
+
       - name: Download packaged artifacts
         uses: actions/download-artifact@v8
         with:
+          # Exclude the unsigned Store submission and SignPath inputs.
+          pattern: mcopy-*
           path: dist
           merge-multiple: true
 
-      # The in-app updater downloads and then runs these artifacts, and none of
-      # them are code-signed. It refuses to install anything it cannot check
-      # against this file, so a release without it offers no automatic update.
+      # The in-app updater checks the final artifacts against this file.
       - name: Generate checksums
         working-directory: dist
-        run: sha256sum *.exe *.pkg *.dmg *.AppImage *.tar.gz > SHA256SUMS
+        shell: bash
+        env:
+          STANDALONE_WINDOWS: ${{ vars.MCOPY_STANDALONE_WINDOWS }}
+        run: |
+          files=(*.pkg *.dmg *.AppImage *.tar.gz)
+          if [[ "$STANDALONE_WINDOWS" == 'true' ]]; then
+            files+=(*.exe)
+          fi
+          sha256sum "${files[@]}" > SHA256SUMS
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v3
@@ -267,11 +424,11 @@ jobs:
           tag_name: ${{ needs.release-context.outputs.tag }}
           target_commitish: ${{ needs.release-context.outputs.target_commitish }}
           files: |
-            dist/*.exe
             dist/*.pkg
             dist/*.dmg
             dist/*.AppImage
             dist/*.tar.gz
             dist/SHA256SUMS
+            ${{ vars.MCOPY_STANDALONE_WINDOWS == 'true' && 'dist/*.exe' || '' }}
           body_path: release-notes.md
           make_latest: true

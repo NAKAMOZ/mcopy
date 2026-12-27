@@ -2,8 +2,10 @@ mod state;
 
 pub use state::CopyProgress;
 use state::CopyProgressSnapshot;
+pub(crate) use state::format_bytes;
 
 use crate::CopyController;
+use crate::copy::ConflictReceiver;
 use crate::ui::assets::register_fonts;
 use crate::ui::shutdown::{
     self, ShutdownRequest, quit_when_last_window_closes,
@@ -160,9 +162,12 @@ impl Render for ProgressWindow {
         let snapshot = self.progress.snapshot();
         let pause_disabled = snapshot.is_terminal()
             || self.controller.is_cancelled()
+            || snapshot.total_files == 0
             || (snapshot.processed_files() == 0 && snapshot.active_files == 0);
-        let cancel_disabled =
-            snapshot.is_terminal() || self.controller.is_cancelled();
+        let show_close_on_error = snapshot.is_terminal()
+            && (snapshot.failed_files > 0 || snapshot.is_failed());
+        let cancel_disabled = !show_close_on_error
+            && (snapshot.is_terminal() || self.controller.is_cancelled());
         let visual =
             resolve_visual_state(&snapshot, &self.controller, &palette);
         let file_display = if snapshot.current_file.is_empty() {
@@ -185,6 +190,7 @@ impl Render for ProgressWindow {
         }
 
         let pause_controller = self.controller.clone();
+        let pause_progress = self.progress.clone();
         let primary_button = action_button(
             "pause-copy",
             visual.primary_label,
@@ -194,8 +200,10 @@ impl Render for ProgressWindow {
             move |_, window, _| {
                 if pause_controller.is_paused() {
                     pause_controller.resume();
+                    pause_progress.set_paused(false);
                 } else {
                     pause_controller.pause();
+                    pause_progress.set_paused(true);
                 }
                 // Controller changes don't flow through progress.notify, so
                 // repaint the toggle immediately.
@@ -204,20 +212,52 @@ impl Render for ProgressWindow {
         );
 
         let cancel_controller = self.controller.clone();
+        let cancel_label = if show_close_on_error {
+            "Close"
+        } else {
+            "Cancel"
+        };
         let cancel_button = action_button(
             "cancel-copy",
-            "Cancel",
+            cancel_label,
             ButtonTone::Outline,
             cancel_disabled,
             &palette,
             move |_, window, _| {
-                cancel_controller.cancel();
-                window.refresh();
+                if show_close_on_error {
+                    shutdown::close(window);
+                } else {
+                    cancel_controller.cancel();
+                    window.refresh();
+                }
             },
         );
 
+        let open_log_button = if show_close_on_error
+            && crate::util::log::log_path().is_some()
+        {
+            Some(
+                action_button(
+                    "open-log",
+                    "Open Log",
+                    ButtonTone::Outline,
+                    false,
+                    &palette,
+                    move |_, _, _| {
+                        if let Err(err) = crate::util::log::open_log_file() {
+                            crate::log_warn!("could not open log file: {err}");
+                        }
+                    },
+                )
+                .into_any_element(),
+            )
+        } else {
+            None
+        };
+
         let failure = snapshot.failure_summary();
         let failure_is_error = snapshot.failure_is_actionable();
+        let stats_display = snapshot.transfer_stats();
 
         surface_card(&palette)
             .w(px(WINDOW_WIDTH))
@@ -260,14 +300,22 @@ impl Render for ProgressWindow {
                                 visual.progress_fill,
                                 &palette,
                             ))
-                            .child(file_name_row(file_display, &palette)),
+                            .child(file_name_row(
+                                file_display,
+                                stats_display,
+                                &palette,
+                            )),
                     ))
                     .child(message_banner(
                         failure.unwrap_or_default(),
                         failure_is_error,
                         &palette,
                     ))
-                    .child(controls_row(cancel_button, primary_button)),
+                    .child(controls_row(
+                        open_log_button,
+                        cancel_button,
+                        primary_button,
+                    )),
             )
     }
 }
@@ -289,7 +337,19 @@ fn resolve_visual_state(
     palette: &Palette,
 ) -> VisualState {
     if snapshot.is_terminal() {
-        if controller.is_cancelled() {
+        if snapshot.is_failed() {
+            VisualState {
+                status_label: "Copy Failed",
+                status_color: palette.error_text,
+                counter_primary_color: palette.muted_text,
+                counter_secondary_color: palette.soft_text,
+                progress_fill: palette.error_text,
+                primary_label: "Failed",
+                primary_tone: ButtonTone::Primary,
+                file_placeholder: "Could not complete the copy operation.",
+            }
+        } else if snapshot.is_cancelled_terminal() || controller.is_cancelled()
+        {
             VisualState {
                 status_label: "Cancelled",
                 status_color: palette.muted_text,
@@ -383,10 +443,38 @@ pub(crate) fn progress_window_options(bounds: Bounds<Pixels>) -> WindowOptions {
 pub fn show_progress_window(
     progress: CopyProgress,
     controller: CopyController,
+    conflict_rx: Option<ConflictReceiver>,
 ) {
     Application::new().run(move |cx| {
         register_fonts(cx);
         quit_when_last_window_closes(cx);
+
+        if let Some(mut rx) = conflict_rx {
+            let control = controller.clone();
+            cx.spawn(async move |cx| {
+                while let Some(request) = rx.recv().await {
+                    if control.is_cancelled() {
+                        break;
+                    }
+                    let opened = cx.update(|cx| crate::ui::conflict::open_conflict_window(request, cx));
+                    let Ok(Ok((handle, closed))) = opened else {
+                        crate::log_error!("Could not open the conflict dialog");
+                        control.cancel();
+                        break;
+                    };
+                    // Only one prompt can be outstanding. Close it immediately
+                    // when the progress window cancels the operation.
+                    tokio::select! {
+                        _ = closed => {},
+                        _ = control.cancelled() => {
+                            let _ = handle.update(cx, |_, window, _| shutdown::close(window));
+                            break;
+                        }
+                    }
+                }
+            })
+            .detach();
+        }
 
         let bounds = Bounds::centered(
             None,

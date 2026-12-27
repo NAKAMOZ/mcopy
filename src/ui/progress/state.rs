@@ -4,20 +4,22 @@ use crate::{CopyController, ProgressPhase, ProgressUpdate};
 use std::{
     sync::{
         Arc, Mutex,
-        atomic::{AtomicUsize, Ordering},
+        atomic::{AtomicU64, AtomicUsize, Ordering},
     },
-    time::Instant,
+    time::{Duration, Instant},
 };
 use tokio::sync::{Notify, futures::Notified};
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 enum TerminalState {
     Completed,
     Cancelled,
+    Failed(String),
 }
 
-/// Fields that genuinely need exclusive access (the current filename string and
-/// the terminal markers); the counters live in lock-free atomics alongside.
+/// Fields that genuinely need exclusive access (the current filename string,
+/// active elapsed timing, and the terminal markers); counters live in lock-free
+/// atomics alongside.
 struct CopyProgressShared {
     current_file: String,
     terminal_state: Option<TerminalState>,
@@ -25,13 +27,21 @@ struct CopyProgressShared {
     /// Most specific failure cause seen so far, so the banner can name a reason
     /// instead of reporting an anonymous failure count.
     dominant_error: Option<CopyErrorKind>,
+    /// Active (unpaused) transfer start time and accumulated active duration so
+    /// pause intervals do not drag down the reported transfer speed.
+    active_since: Option<Instant>,
+    accumulated_active: Duration,
 }
 
 struct CopyProgressInner {
     completed_files: AtomicUsize,
+    skipped_files: AtomicUsize,
     failed_files: AtomicUsize,
     active_files: AtomicUsize,
-    total_files: usize,
+    total_files: AtomicUsize,
+    copied_bytes: AtomicU64,
+    skipped_bytes: AtomicU64,
+    total_bytes: AtomicU64,
     shared: Mutex<CopyProgressShared>,
     /// Wakes the UI refresh loop when the state actually changes, replacing the
     /// blind fixed-interval repaint.
@@ -63,9 +73,14 @@ fn saturating_dec(counter: &AtomicUsize) {
 pub(crate) struct CopyProgressSnapshot {
     pub current_file: String,
     pub completed_files: usize,
+    pub skipped_files: usize,
     pub failed_files: usize,
     pub active_files: usize,
     pub total_files: usize,
+    pub copied_bytes: u64,
+    pub total_bytes: u64,
+    pub bytes_per_sec: Option<u64>,
+    pub eta_seconds: Option<u64>,
     terminal_state: Option<TerminalState>,
     pub should_auto_close: bool,
     pub dominant_error: Option<CopyErrorKind>,
@@ -73,20 +88,70 @@ pub(crate) struct CopyProgressSnapshot {
 
 impl CopyProgress {
     pub fn new(total_files: usize) -> Self {
+        Self::with_totals(total_files, 0)
+    }
+
+    pub fn preparing() -> Self {
+        Self::with_totals(0, 0)
+    }
+
+    pub fn with_totals(total_files: usize, total_bytes: u64) -> Self {
         Self {
             inner: Arc::new(CopyProgressInner {
                 completed_files: AtomicUsize::new(0),
+                skipped_files: AtomicUsize::new(0),
                 failed_files: AtomicUsize::new(0),
                 active_files: AtomicUsize::new(0),
-                total_files,
+                total_files: AtomicUsize::new(total_files),
+                copied_bytes: AtomicU64::new(0),
+                skipped_bytes: AtomicU64::new(0),
+                total_bytes: AtomicU64::new(total_bytes),
                 shared: Mutex::new(CopyProgressShared {
                     current_file: String::new(),
                     terminal_state: None,
                     terminal_since: None,
                     dominant_error: None,
+                    active_since: None,
+                    accumulated_active: Duration::ZERO,
                 }),
                 notify: Notify::new(),
             }),
+        }
+    }
+
+    /// Populate totals once directory discovery finishes and start the active
+    /// transfer clock.
+    pub fn set_totals(&self, total_files: usize, total_bytes: u64) {
+        self.inner.total_files.store(total_files, Ordering::Relaxed);
+        self.inner.total_bytes.store(total_bytes, Ordering::Relaxed);
+        {
+            let mut shared = self
+                .inner
+                .shared
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            if shared.active_since.is_none() {
+                shared.active_since = Some(Instant::now());
+            }
+        }
+        self.inner.notify.notify_waiters();
+    }
+
+    /// Pause or resume the active elapsed timer used for transfer speed.
+    pub fn set_paused(&self, paused: bool) {
+        let mut shared = self
+            .inner
+            .shared
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if paused {
+            if let Some(since) = shared.active_since.take() {
+                shared.accumulated_active += since.elapsed();
+            }
+        } else if shared.active_since.is_none()
+            && shared.terminal_state.is_none()
+        {
+            shared.active_since = Some(Instant::now());
         }
     }
 
@@ -100,8 +165,16 @@ impl CopyProgress {
         // Lock only to store the filename, fold in any failure cause, and read
         // the terminal flag; the counters are bumped lock-free.
         let is_terminal = {
-            let mut shared = self.inner.shared.lock().unwrap();
+            let mut shared = self
+                .inner
+                .shared
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
             shared.current_file = update.file_name;
+            if shared.active_since.is_none() && shared.terminal_state.is_none()
+            {
+                shared.active_since = Some(Instant::now());
+            }
             if let Some(kind) = update.error {
                 // Keep the most specific cause; see `CopyErrorKind::dominant`.
                 shared.dominant_error = shared
@@ -117,9 +190,28 @@ impl CopyProgress {
                     self.inner.active_files.fetch_add(1, Ordering::Relaxed);
                 }
             },
+            ProgressPhase::Chunk => {
+                if update.file_bytes > 0 {
+                    self.inner
+                        .copied_bytes
+                        .fetch_add(update.file_bytes, Ordering::Relaxed);
+                }
+            },
             ProgressPhase::Finished => {
                 saturating_dec(&self.inner.active_files);
                 self.inner.completed_files.fetch_add(1, Ordering::Relaxed);
+                if update.file_bytes > 0 {
+                    self.inner
+                        .copied_bytes
+                        .fetch_add(update.file_bytes, Ordering::Relaxed);
+                }
+            },
+            ProgressPhase::Skipped => {
+                saturating_dec(&self.inner.active_files);
+                self.inner.skipped_files.fetch_add(1, Ordering::Relaxed);
+                self.inner
+                    .skipped_bytes
+                    .fetch_add(update.file_bytes, Ordering::Relaxed);
             },
             ProgressPhase::Failed => {
                 saturating_dec(&self.inner.active_files);
@@ -139,12 +231,25 @@ impl CopyProgress {
         self.inner.failed_files.load(Ordering::Relaxed)
     }
 
+    pub fn is_failed(&self) -> bool {
+        let shared = self
+            .inner
+            .shared
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        matches!(shared.terminal_state, Some(TerminalState::Failed(_)))
+    }
+
     pub fn complete(&self) {
         self.mark_terminal(TerminalState::Completed);
     }
 
     pub fn cancelled(&self) {
         self.mark_terminal(TerminalState::Cancelled);
+    }
+
+    pub fn fail(&self, reason: impl Into<String>) {
+        self.mark_terminal(TerminalState::Failed(reason.into()));
     }
 
     pub(crate) fn snapshot(&self) -> CopyProgressSnapshot {
@@ -154,20 +259,65 @@ impl CopyProgress {
             self.inner.completed_files.load(Ordering::Relaxed);
         let failed_files = self.inner.failed_files.load(Ordering::Relaxed);
         let active_files = self.inner.active_files.load(Ordering::Relaxed);
+        let total_files = self.inner.total_files.load(Ordering::Relaxed);
+        let total_bytes = self
+            .inner
+            .total_bytes
+            .load(Ordering::Relaxed)
+            .saturating_sub(self.inner.skipped_bytes.load(Ordering::Relaxed));
+        let copied_bytes = self.inner.copied_bytes.load(Ordering::Relaxed).min(
+            if total_bytes > 0 {
+                total_bytes
+            } else {
+                u64::MAX
+            },
+        );
 
-        let shared = self.inner.shared.lock().unwrap();
+        let shared = self
+            .inner
+            .shared
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+
+        let active_elapsed = shared.accumulated_active
+            + shared
+                .active_since
+                .map_or(Duration::ZERO, |since| since.elapsed());
+
+        let (bytes_per_sec, eta_seconds) = if total_bytes > 0
+            && copied_bytes > 0
+            && active_elapsed >= Duration::from_millis(250)
+            && shared.terminal_state.is_none()
+        {
+            let secs = active_elapsed.as_secs_f64();
+            let rate = (copied_bytes as f64 / secs) as u64;
+            let remaining = total_bytes.saturating_sub(copied_bytes);
+            let eta = remaining.checked_div(rate);
+            (Some(rate), eta)
+        } else {
+            (None, None)
+        };
+
+        let fatal_error =
+            matches!(shared.terminal_state, Some(TerminalState::Failed(_)));
+
         CopyProgressSnapshot {
             current_file: shared.current_file.clone(),
             completed_files,
+            skipped_files: self.inner.skipped_files.load(Ordering::Relaxed),
             failed_files,
             active_files,
-            total_files: self.inner.total_files,
-            terminal_state: shared.terminal_state,
+            total_files,
+            copied_bytes,
+            total_bytes,
+            bytes_per_sec,
+            eta_seconds,
+            terminal_state: shared.terminal_state.clone(),
             // Auto-close is a convenience for the clean case only. When items
-            // failed, the window stays up so the reason is actually readable —
-            // dismissing an error banner after 900ms would reintroduce exactly
-            // the silent failure this release is meant to remove.
+            // failed or a fatal error occurred, the window stays up so the
+            // reason is actually readable.
             should_auto_close: failed_files == 0
+                && !fatal_error
                 && shared.terminal_since.is_some_and(|instant| {
                     instant.elapsed() >= AUTO_CLOSE_DELAY
                 }),
@@ -185,9 +335,16 @@ impl CopyProgress {
     fn mark_terminal(&self, terminal_state: TerminalState) {
         self.inner.active_files.store(0, Ordering::Relaxed);
         {
-            let mut shared = self.inner.shared.lock().unwrap();
+            let mut shared = self
+                .inner
+                .shared
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
             if shared.terminal_state.is_some() {
                 return;
+            }
+            if let Some(since) = shared.active_since.take() {
+                shared.accumulated_active += since.elapsed();
             }
             shared.terminal_state = Some(terminal_state);
             shared.terminal_since = Some(Instant::now());
@@ -199,10 +356,23 @@ impl CopyProgress {
 
 impl CopyProgressSnapshot {
     pub fn processed_files(&self) -> usize {
-        (self.completed_files + self.failed_files).min(self.total_files)
+        (self.completed_files + self.skipped_files + self.failed_files)
+            .min(self.total_files)
     }
 
     pub fn percent(&self) -> f32 {
+        if self.total_bytes > 0 {
+            if self.total_files > 0
+                && self.processed_files() == self.total_files
+                && self.failed_files == 0
+            {
+                return 100.0;
+            }
+            return (self.copied_bytes.min(self.total_bytes) as f32
+                / self.total_bytes as f32)
+                * 100.0;
+        }
+
         if self.total_files == 0 {
             return 0.0;
         }
@@ -214,13 +384,49 @@ impl CopyProgressSnapshot {
         self.terminal_state.is_some()
     }
 
+    pub fn is_failed(&self) -> bool {
+        matches!(self.terminal_state, Some(TerminalState::Failed(_)))
+    }
+
+    pub fn is_cancelled_terminal(&self) -> bool {
+        matches!(self.terminal_state, Some(TerminalState::Cancelled))
+    }
+
+    /// Compact transfer metrics line (`1.2 GB / 2.5 GB • 140 MB/s • 9s left`).
+    pub fn transfer_stats(&self) -> Option<String> {
+        if self.total_bytes == 0 {
+            return None;
+        }
+
+        let mut parts = vec![format!(
+            "{} / {}",
+            format_bytes(self.copied_bytes),
+            format_bytes(self.total_bytes)
+        )];
+
+        if let Some(rate) = self.bytes_per_sec {
+            parts.push(format!("{}/s", format_bytes(rate)));
+        }
+        if let Some(eta) = self.eta_seconds {
+            parts.push(format_eta(eta));
+        }
+
+        Some(parts.join(" · "))
+    }
+
     /// One line naming what went wrong, or `None` when nothing did.
     ///
     /// Replaces 0.2's bare "N items failed", which told the user that something
     /// was wrong but never what or what to do about it.
     pub fn failure_summary(&self) -> Option<String> {
+        if let Some(TerminalState::Failed(reason)) = &self.terminal_state {
+            return Some(reason.clone());
+        }
+
         if self.failed_files == 0 {
-            return None;
+            return (self.skipped_files > 0).then(|| {
+                format!("Skipped {} existing item(s)", self.skipped_files)
+            });
         }
 
         let noun = if self.failed_files == 1 {
@@ -245,25 +451,63 @@ impl CopyProgressSnapshot {
 
     /// Whether the failure banner should be styled as an error.
     pub fn failure_is_actionable(&self) -> bool {
-        self.failed_files > 0
-            && self
-                .dominant_error
-                .is_some_and(CopyErrorKind::is_actionable)
+        self.is_failed()
+            || (self.failed_files > 0
+                && self
+                    .dominant_error
+                    .is_some_and(CopyErrorKind::is_actionable))
     }
 
     pub fn window_title(&self, controller: &CopyController) -> String {
-        match self.terminal_state {
+        match &self.terminal_state {
             Some(TerminalState::Completed) => "mcopy - Completed".to_string(),
             Some(TerminalState::Cancelled) => "mcopy - Cancelled".to_string(),
+            Some(TerminalState::Failed(_)) => "mcopy - Failed".to_string(),
             None if controller.is_cancelled() => {
                 "mcopy - Cancelling".to_string()
             },
             None if controller.is_paused() => "mcopy - Paused".to_string(),
-            None if self.processed_files() == 0 && self.active_files == 0 => {
+            None if self.total_files == 0
+                || (self.processed_files() == 0 && self.active_files == 0) =>
+            {
                 "mcopy - Preparing".to_string()
             },
             None => "mcopy - Copying".to_string(),
         }
+    }
+}
+
+pub(crate) fn format_bytes(bytes: u64) -> String {
+    const KIB: f64 = 1024.0;
+    const MIB: f64 = KIB * 1024.0;
+    const GIB: f64 = MIB * 1024.0;
+    const TIB: f64 = GIB * 1024.0;
+
+    let b = bytes as f64;
+    if b >= TIB {
+        format!("{:.2} TB", b / TIB)
+    } else if b >= GIB {
+        format!("{:.2} GB", b / GIB)
+    } else if b >= MIB {
+        format!("{:.1} MB", b / MIB)
+    } else if b >= KIB {
+        format!("{:.0} KB", b / KIB)
+    } else {
+        format!("{bytes} B")
+    }
+}
+
+pub(crate) fn format_eta(seconds: u64) -> String {
+    if seconds >= 3600 {
+        let h = seconds / 3600;
+        let m = (seconds % 3600) / 60;
+        format!("{h}h {m}m left")
+    } else if seconds >= 60 {
+        let m = seconds / 60;
+        let s = seconds % 60;
+        format!("{m}m {s}s left")
+    } else {
+        format!("{seconds}s left")
     }
 }
 
@@ -283,6 +527,20 @@ mod tests {
             file_bytes: 0,
             error,
         }
+    }
+
+    #[test]
+    fn skipping_excludes_bytes_without_recording_a_copy_or_failure() {
+        let progress = CopyProgress::with_totals(2, 100);
+        let mut skipped = update(ProgressPhase::Skipped, None);
+        skipped.file_bytes = 70;
+        progress.apply(skipped);
+        let snapshot = progress.snapshot();
+        assert_eq!(snapshot.total_bytes, 30);
+        assert_eq!(snapshot.processed_files(), 1);
+        assert_eq!(snapshot.completed_files, 0);
+        assert_eq!(snapshot.copied_bytes, 0);
+        assert_eq!(snapshot.failed_files, 0);
     }
 
     #[test]
@@ -437,5 +695,55 @@ mod tests {
             progress.snapshot().window_title(&controller),
             "mcopy - Cancelling"
         );
+    }
+
+    #[test]
+    fn byte_progress_weights_percent_by_bytes_transferred() {
+        let progress = CopyProgress::with_totals(2, 1_000);
+        progress.apply(ProgressUpdate {
+            phase: ProgressPhase::Chunk,
+            processed_files: 0,
+            file_name: "big.bin".to_string(),
+            file_bytes: 250,
+            error: None,
+        });
+        assert!((progress.snapshot().percent() - 25.0).abs() < 0.01);
+
+        progress.apply(ProgressUpdate {
+            phase: ProgressPhase::Finished,
+            processed_files: 1,
+            file_name: "big.bin".to_string(),
+            file_bytes: 750,
+            error: None,
+        });
+        assert!((progress.snapshot().percent() - 100.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn fatal_failure_never_auto_closes_and_surfaces_reason() {
+        let progress = CopyProgress::preparing();
+        progress.fail("Disk is full");
+
+        std::thread::sleep(AUTO_CLOSE_DELAY + Duration::from_millis(50));
+
+        let snapshot = progress.snapshot();
+        assert!(snapshot.is_failed());
+        assert!(!snapshot.should_auto_close);
+        assert_eq!(snapshot.failure_summary().as_deref(), Some("Disk is full"));
+        assert!(snapshot.failure_is_actionable());
+        assert_eq!(
+            snapshot.window_title(&CopyController::new()),
+            "mcopy - Failed"
+        );
+    }
+
+    #[test]
+    fn byte_and_eta_formatting_are_human_readable() {
+        assert_eq!(format_bytes(512), "512 B");
+        assert_eq!(format_bytes(2048), "2 KB");
+        assert_eq!(format_bytes(5 * 1024 * 1024), "5.0 MB");
+        assert_eq!(format_eta(45), "45s left");
+        assert_eq!(format_eta(125), "2m 5s left");
+        assert_eq!(format_eta(3665), "1h 1m left");
     }
 }

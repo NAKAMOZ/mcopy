@@ -54,7 +54,10 @@ impl UpdatePrompt {
     }
 
     fn phase(&self) -> Phase {
-        self.phase.lock().expect("phase lock poisoned").clone()
+        self.phase
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone()
     }
 
     /// The line under the title.
@@ -80,7 +83,10 @@ impl UpdatePrompt {
     /// Start the download. Runs on the window's own executor, so closing the
     /// window drops the future and cancels the transfer.
     fn begin_update(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        *self.phase.lock().expect("phase lock poisoned") = Phase::Working;
+        *self
+            .phase
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Phase::Working;
         cx.notify();
 
         let info = self.info.clone();
@@ -90,18 +96,21 @@ impl UpdatePrompt {
             .spawn(cx, async move |cx| {
                 let result = update::download_and_install(&info).await;
 
-                let should_exit = match result {
-                    Ok(outcome) => {
-                        *phase.lock().expect("phase lock poisoned") =
-                            Phase::Done(outcome.message.into());
-                        outcome.should_exit
-                    },
-                    Err(error) => {
-                        *phase.lock().expect("phase lock poisoned") =
-                            Phase::Failed(error.to_string().into());
-                        false
-                    },
-                };
+                let should_exit =
+                    match result {
+                        Ok(outcome) => {
+                            *phase.lock().unwrap_or_else(|poisoned| {
+                                poisoned.into_inner()
+                            }) = Phase::Done(outcome.message.into());
+                            outcome.should_exit
+                        },
+                        Err(error) => {
+                            *phase.lock().unwrap_or_else(|poisoned| {
+                                poisoned.into_inner()
+                            }) = Phase::Failed(error.to_string().into());
+                            false
+                        },
+                    };
 
                 _ = cx.update(|window, _| {
                     if should_exit {
@@ -146,11 +155,9 @@ impl Render for UpdatePrompt {
                     match update::open_releases_page() {
                         Ok(()) => shutdown::close(window),
                         Err(error) => {
-                            *prompt
-                                .phase
-                                .lock()
-                                .expect("phase lock poisoned") =
-                                Phase::Failed(error.to_string().into());
+                            *prompt.phase.lock().unwrap_or_else(|poisoned| {
+                                poisoned.into_inner()
+                            }) = Phase::Failed(error.to_string().into());
                             cx.notify();
                         },
                     }

@@ -1,12 +1,91 @@
 use std::path::PathBuf;
 
 /// Resolve the optimal concurrency.
+///
+/// Capped at 32 by default so high-core machines do not thrash HDDs, USB
+/// drives, or network shares while still keeping NVMe queues busy. Explicit
+/// `-j` overrides remain unrestricted (minimum 1).
 pub fn calculate_concurrency(user_override: Option<usize>) -> usize {
     if let Some(n) = user_override {
         return n.max(1);
     }
     let cores = num_cpus::get();
-    (cores * 4).clamp(4, 128)
+    (cores * 2).clamp(4, 32)
+}
+
+/// Decode a `file://` URI (such as Nautilus's `NAUTILUS_SCRIPT_CURRENT_URI`)
+/// into a local filesystem path. Non-URI inputs pass through unchanged.
+pub fn decode_file_uri(path: PathBuf) -> PathBuf {
+    let Some(raw) = path.to_str() else {
+        return path;
+    };
+
+    let Some(rest) = raw.strip_prefix("file://") else {
+        return path;
+    };
+
+    let body = if rest.starts_with("localhost/") {
+        // Keep the leading `/` when stripping `localhost`.
+        &rest["localhost".len()..]
+    } else {
+        rest
+    };
+
+    let Some(decoded) = percent_decode_utf8(body) else {
+        return path;
+    };
+
+    if cfg!(windows) {
+        let bytes = decoded.as_bytes();
+        // `file:///C:/Users/me` -> `C:\Users\me`
+        if bytes.len() >= 3
+            && bytes[0] == b'/'
+            && bytes[1].is_ascii_alphabetic()
+            && bytes[2] == b':'
+        {
+            return PathBuf::from(decoded[1..].replace('/', "\\"));
+        }
+        // `file://server/share/dir` -> `\\server\share\dir`
+        if !decoded.starts_with('/') {
+            return PathBuf::from(format!(
+                "\\\\{}",
+                decoded.replace('/', "\\")
+            ));
+        }
+    }
+
+    PathBuf::from(decoded)
+}
+
+fn percent_decode_utf8(input: &str) -> Option<String> {
+    let bytes = input.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+
+    while i < bytes.len() {
+        if bytes[i] == b'%'
+            && i + 2 < bytes.len()
+            && let (Some(hi), Some(lo)) =
+                (hex_val(bytes[i + 1]), hex_val(bytes[i + 2]))
+        {
+            out.push((hi << 4) | lo);
+            i += 3;
+            continue;
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+
+    String::from_utf8(out).ok()
+}
+
+fn hex_val(byte: u8) -> Option<u8> {
+    match byte {
+        b'0'..=b'9' => Some(byte - b'0'),
+        b'a'..=b'f' => Some(byte - b'a' + 10),
+        b'A'..=b'F' => Some(byte - b'A' + 10),
+        _ => None,
+    }
 }
 
 /// Strip the Windows UNC path prefix (`\\?\C:\... -> C:\...`).
@@ -203,5 +282,52 @@ mod tests {
                 PathBuf::from(path)
             );
         }
+    }
+
+    #[test]
+    fn decode_file_uri_leaves_ordinary_paths_alone() {
+        for path in ["/home/u/dir", r"C:\Users\me", "relative/path"] {
+            assert_eq!(
+                decode_file_uri(PathBuf::from(path)),
+                PathBuf::from(path)
+            );
+        }
+    }
+
+    #[test]
+    fn decode_file_uri_decodes_spaces_and_utf8() {
+        let decoded = decode_file_uri(PathBuf::from(
+            "file:///home/user/My%20Klas%C3%B6r/a%2Bb",
+        ));
+        assert_eq!(decoded, PathBuf::from("/home/user/My Klasör/a+b"));
+    }
+
+    #[test]
+    fn decode_file_uri_strips_localhost_authority() {
+        assert_eq!(
+            decode_file_uri(PathBuf::from("file://localhost/tmp/test%20dir")),
+            PathBuf::from("/tmp/test dir")
+        );
+    }
+
+    #[test]
+    fn decode_file_uri_preserves_invalid_percent_sequences() {
+        assert_eq!(
+            decode_file_uri(PathBuf::from("file:///tmp/100%ZZok")),
+            PathBuf::from("/tmp/100%ZZok")
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn decode_file_uri_converts_windows_drive_and_unc_uris() {
+        assert_eq!(
+            decode_file_uri(PathBuf::from("file:///C:/Users/My%20Docs")),
+            PathBuf::from(r"C:\Users\My Docs")
+        );
+        assert_eq!(
+            decode_file_uri(PathBuf::from("file://server/share/My%20Dir")),
+            PathBuf::from(r"\\server\share\My Dir")
+        );
     }
 }

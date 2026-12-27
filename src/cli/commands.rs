@@ -2,14 +2,16 @@ use crate::cli::Args;
 use futures::{StreamExt, stream};
 use indicatif::{MultiProgress, ProgressBar, ProgressStyle};
 use mcopy::clipboard::{self, PasteRefusal};
+#[cfg(not(mcopy_store))]
 use mcopy::platform::{self, ContextMenu, Platform};
 use mcopy::ui;
+#[cfg(not(mcopy_store))]
 use mcopy::update;
 use mcopy::{
-    CopyController, CopyItem, ProgressPhase, ProgressUpdate,
-    calculate_concurrency, collect_files, copy_files_with_progress, errln,
-    log_error, log_info, normalize_path, outln, precreate_directories,
-    repair_shell_argument,
+    ConflictPolicy, ConflictResolver, CopyController, CopyItem, ProgressPhase,
+    ProgressUpdate, calculate_concurrency, collect_files,
+    copy_files_with_options, decode_file_uri, errln, log_error, log_info,
+    normalize_path, outln, precreate_directories, repair_shell_argument,
 };
 use std::path::{Path, PathBuf};
 use std::time::Instant;
@@ -18,6 +20,7 @@ use std::time::Instant;
 ///
 /// No elevation: 0.3 registers per-user entries only. See
 /// [`mcopy::platform`] for why.
+#[cfg(not(mcopy_store))]
 pub fn run_shell_install() -> anyhow::Result<()> {
     let location = platform::location::detect()?;
     if let Some(reason) = location.blocking_reason() {
@@ -27,18 +30,36 @@ pub fn run_shell_install() -> anyhow::Result<()> {
         );
     }
 
-    platform::install_or_update_context_menu(location.exe())?;
+    // Explicit installs also repair old command templates and moved binaries.
+    Platform::install(location.exe())?;
     // Reflect whatever is already copied, so a fresh install does not show a
     // Paste entry that would do nothing.
     clipboard::resync_paste_visibility();
+
+    #[cfg(windows)]
+    if let Err(error) =
+        Platform::register_explorer_package(location.exe(), true)
+    {
+        log_error!("Modern Explorer menu registration failed: {error}");
+        anyhow::bail!(
+            "The classic menu is available. Windows 11 menu registration failed: {error}"
+        );
+    }
 
     outln!("Registered the mcopy file manager integration.");
     Ok(())
 }
 
 /// `mcopy shell-uninstall` — remove the file manager integration.
+#[cfg(not(mcopy_store))]
 pub fn run_shell_uninstall(all_users: bool) -> anyhow::Result<()> {
     Platform::uninstall()?;
+
+    #[cfg(windows)]
+    Platform::register_explorer_package(
+        &platform::location::resolve_exe_path()?,
+        false,
+    )?;
 
     if all_users {
         remove_machine_wide_entries()?;
@@ -48,7 +69,7 @@ pub fn run_shell_uninstall(all_users: bool) -> anyhow::Result<()> {
     Ok(())
 }
 
-#[cfg(target_os = "windows")]
+#[cfg(all(windows, not(mcopy_store)))]
 fn remove_machine_wide_entries() -> anyhow::Result<()> {
     if !is_elevated::is_elevated() {
         anyhow::bail!(
@@ -70,14 +91,30 @@ fn remove_machine_wide_entries() -> anyhow::Result<()> {
 }
 
 /// `mcopy copy <paths…>` — write the selection into the clipboard.
-pub fn run_copy(paths: &[PathBuf], append: bool) -> anyhow::Result<()> {
-    if append {
-        clipboard::append_paths_to_clipboard(paths)?;
+pub fn run_copy(
+    paths: &[PathBuf],
+    append: bool,
+    shell: bool,
+) -> anyhow::Result<()> {
+    let result = if append {
+        clipboard::append_paths_to_clipboard(paths)
     } else {
-        clipboard::copy_paths_to_clipboard(paths)?;
+        clipboard::copy_paths_to_clipboard(paths)
+    };
+    if let Err(ref error) = result {
+        log_error!("copy failed: {error}");
+        errln!("{error}");
+        if shell {
+            let store = clipboard::ClipboardStore::new();
+            // A broken state directory can itself be the cause of the error.
+            let guard = store.try_lock_copy_notice();
+            if !matches!(guard, Ok(None)) {
+                ui::show_notice_window("Copy failed", &error.to_string());
+            }
+        }
     }
-    // Stay quiet when invoked from the context menu.
-    Ok(())
+    // Stay quiet on success when invoked from the context menu.
+    result
 }
 
 /// `mcopy clear` — empty the clipboard payload.
@@ -101,10 +138,15 @@ pub fn run_status() -> anyhow::Result<()> {
 
 /// `mcopy paste <target>` — copy the clipboard paths into `target`, driving the
 /// GPUI progress window.
-pub async fn run_paste(target: PathBuf) -> anyhow::Result<()> {
-    // Undo Explorer's command-line quoting artifact before anything touches the
-    // path, then strip the Windows UNC prefix when present.
-    let target = normalize_path(repair_shell_argument(target));
+pub async fn run_paste(
+    target: PathBuf,
+    concurrency_override: Option<usize>,
+    policy: Option<ConflictPolicy>,
+) -> anyhow::Result<()> {
+    // Decode file:// URIs (e.g. Nautilus's NAUTILUS_SCRIPT_CURRENT_URI), undo
+    // Explorer's command-line quoting artifact, then strip any Windows UNC
+    // verbatim prefix.
+    let target = normalize_path(repair_shell_argument(decode_file_uri(target)));
 
     // Take the single-flight lock and read the validated sources together, so
     // two quick right-click Pastes cannot both proceed. The guard is held for
@@ -121,50 +163,67 @@ pub async fn run_paste(target: PathBuf) -> anyhow::Result<()> {
         return report_paste_error(&error.to_string());
     }
 
-    // Collect all filesystem items before opening the UI. Walk independent
-    // source roots concurrently (bounded) so pasting many folders overlaps
-    // their traversal.
-    let concurrency = calculate_concurrency(None);
-    let per_source: Vec<anyhow::Result<Vec<CopyItem>>> = stream::iter(&sources)
-        .map(|src| collect_files(src, &target))
-        .buffer_unordered(concurrency)
-        .collect()
-        .await;
-
-    let mut all_files = Vec::new();
-    for files in per_source {
-        match files {
-            Ok(files) => all_files.extend(files),
-            Err(error) => {
-                log_error!("could not read a copied source: {error}");
-                return report_paste_error(&format!(
-                    "Could not read a copied item: {error}"
-                ));
-            },
-        }
-    }
-
-    if all_files.is_empty() {
-        return report_refusal(PasteRefusal::NothingToPaste);
-    }
-
-    log_info!(
-        "pasting {} item(s) from {} source(s) into {}",
-        all_files.len(),
-        sources.len(),
-        target.display()
-    );
-
-    // Build the shared progress state.
-    let progress = ui::CopyProgress::new(all_files.len());
+    // Open the progress window immediately in "Preparing" mode so large
+    // directory trees give instant visual feedback instead of appearing silent
+    // while scanning.
+    let progress = ui::CopyProgress::preparing();
     let controller = CopyController::new();
     let progress_clone = progress.clone();
     let controller_clone = controller.clone();
+    let concurrency = calculate_concurrency(concurrency_override);
+    let (resolver, conflict_rx) = match policy.unwrap_or(ConflictPolicy::Ask) {
+        ConflictPolicy::Ask => {
+            let (resolver, rx) = ConflictResolver::interactive();
+            (resolver, Some(rx))
+        },
+        fixed => (ConflictResolver::new(fixed), None),
+    };
 
     // GPUI must be constructed on the main thread on macOS. Keep the UI on the
-    // current thread and run the copy job on Tokio worker threads.
+    // current thread and run discovery + copying on Tokio worker threads.
     let copy_task = tokio::spawn(async move {
-        let result = async {
+        let result: anyhow::Result<()> = async {
+            let source_count = sources.len();
+            let per_source: Vec<anyhow::Result<Vec<CopyItem>>> =
+                stream::iter(sources)
+                    .map(|src| {
+                        let target = &target;
+                        async move { collect_files(&src, target).await }
+                    })
+                    .buffer_unordered(concurrency)
+                    .collect()
+                    .await;
+
+            let mut all_files = Vec::new();
+            for files in per_source {
+                match files {
+                    Ok(files) => all_files.extend(files),
+                    Err(error) => {
+                        log_error!("could not read a copied source: {error}");
+                        anyhow::bail!("Could not read a copied item: {error}");
+                    },
+                }
+            }
+
+            if all_files.is_empty() {
+                anyhow::bail!("{}", PasteRefusal::NothingToPaste.message());
+            }
+
+            let total_bytes: u64 = all_files.iter().map(|item| item.size).sum();
+            progress_clone.set_totals(all_files.len(), total_bytes);
+
+            log_info!(
+                "pasting {} item(s) ({} bytes) from {} source(s) into {}",
+                all_files.len(),
+                total_bytes,
+                source_count,
+                target.display()
+            );
+
+            if controller_clone.is_cancelled() {
+                return Ok(());
+            }
+
             // Pre-create destination folders.
             precreate_directories(&all_files).await?;
 
@@ -179,12 +238,12 @@ pub async fn run_paste(target: PathBuf) -> anyhow::Result<()> {
             });
 
             // Start copying.
-            let concurrency = calculate_concurrency(None);
-            copy_files_with_progress(
+            copy_files_with_options(
                 all_files,
                 concurrency,
                 Some(callback),
                 Some(controller_clone.clone()),
+                resolver,
             )
             .await
         }
@@ -192,29 +251,35 @@ pub async fn run_paste(target: PathBuf) -> anyhow::Result<()> {
 
         if controller_clone.is_cancelled() {
             progress_clone.cancelled();
-        } else if result.is_ok() {
-            progress_clone.complete();
+        } else if let Err(ref error) = result {
+            log_error!("paste failed: {error}");
+            progress_clone.fail(error.to_string());
         } else {
-            progress_clone.cancelled();
+            progress_clone.complete();
         }
 
         result
     });
 
-    ui::show_progress_window(progress.clone(), controller.clone());
+    ui::show_progress_window(progress.clone(), controller.clone(), conflict_rx);
 
     let outcome = copy_task.await?;
 
     // Consume the copy state only when the paste actually finished: a
     // cancelled or failed run keeps it so the user can simply try again.
     let snapshot_failures = progress.failed_count();
-    if outcome.is_ok() && !controller.is_cancelled() && snapshot_failures == 0 {
+    if outcome.is_ok()
+        && !controller.is_cancelled()
+        && snapshot_failures == 0
+        && !progress.is_failed()
+    {
         clipboard::finish_paste(session);
     } else {
         log_info!(
-            "keeping the copy state (cancelled={}, failures={})",
+            "keeping the copy state (cancelled={}, failures={}, fatal={})",
             controller.is_cancelled(),
-            snapshot_failures
+            snapshot_failures,
+            progress.is_failed()
         );
     }
 
@@ -251,7 +316,7 @@ fn validate_destination(
     // write answers the question on every platform.
     let probe =
         target.join(format!(".mcopy-write-test-{}", std::process::id()));
-    match std::fs::File::create(&probe) {
+    match std::fs::File::create_new(&probe) {
         Ok(_) => {
             let _ = std::fs::remove_file(&probe);
         },
@@ -320,6 +385,7 @@ pub async fn dispatch_default(args: Args) -> anyhow::Result<()> {
 /// This is also the only place the update check runs. `copy` and `paste` are
 /// invoked once per selected item by the file manager, and must never pay for
 /// a network round-trip.
+#[cfg(not(mcopy_store))]
 async fn run_bare_launch() {
     // Correct any stale menu visibility left by a crash or a reboot before the
     // user has a chance to see it.
@@ -353,8 +419,25 @@ async fn run_bare_launch() {
     }
 }
 
+/// Explorer registration and updates are managed by the installed package.
+#[cfg(mcopy_store)]
+async fn run_bare_launch() {
+    clipboard::resync_paste_visibility();
+    ui::show_notice_window(
+        "mcopy in File Explorer",
+        "Right-click files and choose Copy with mcopy. In the destination folder, choose Paste with mcopy.",
+    );
+}
+
 /// Legacy CLI copy with `indicatif` terminal progress bars.
 async fn run_legacy(args: Args) -> anyhow::Result<()> {
+    let policy = args.on_conflict.unwrap_or_default();
+    if policy == ConflictPolicy::Ask {
+        anyhow::bail!(
+            "Use 'mcopy paste' for interactive prompts or choose overwrite, skip or rename."
+        );
+    }
+    let resolver = ConflictResolver::new(policy);
     let src = args
         .src
         .ok_or_else(|| anyhow::anyhow!("Source folder is required"))?;
@@ -407,11 +490,17 @@ async fn run_legacy(args: Args) -> anyhow::Result<()> {
                     current_clone
                         .set_message(format!("Copying: {}", update.file_name));
                 },
+                ProgressPhase::Chunk => {},
                 ProgressPhase::Finished => {
                     current_clone.set_message(format!(
                         "Completed: {}",
                         update.file_name
                     ));
+                    overall_clone.set_position(update.processed_files as u64);
+                },
+                ProgressPhase::Skipped => {
+                    current_clone
+                        .set_message(format!("Skipped: {}", update.file_name));
                     overall_clone.set_position(update.processed_files as u64);
                 },
                 ProgressPhase::Failed => {
@@ -428,17 +517,71 @@ async fn run_legacy(args: Args) -> anyhow::Result<()> {
             });
 
         // Copy files.
-        copy_files_with_progress(files, concurrency, Some(callback), None)
-            .await?;
+        copy_files_with_options(
+            files,
+            concurrency,
+            Some(callback),
+            None,
+            resolver,
+        )
+        .await?;
 
         overall.finish_with_message("Copy completed!");
         current.finish_and_clear();
     } else {
         // Copy without terminal progress bars.
-        copy_files_with_progress(files, concurrency, None, None).await?;
+        copy_files_with_options(files, concurrency, None, None, resolver)
+            .await?;
     }
 
     let elapsed = start.elapsed();
     outln!("\nTotal time: {:.2?}", elapsed);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn copy_notice_is_shared_across_shell_processes_and_independent_of_paste() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = clipboard::ClipboardStore::at(dir.path().to_owned());
+        let other = clipboard::ClipboardStore::at(dir.path().to_owned());
+        let _paste = store.try_lock_paste().unwrap();
+        let first = store.try_lock_copy_notice().unwrap().unwrap();
+        assert!(other.try_lock_copy_notice().unwrap().is_none());
+        drop(first);
+        assert!(other.try_lock_copy_notice().unwrap().is_some());
+    }
+
+    #[test]
+    fn validate_destination_rejects_a_regular_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("not-a-dir");
+        std::fs::write(&file, b"x").unwrap();
+
+        let err = validate_destination(&file, &[]).unwrap_err();
+        assert!(err.to_string().contains("not a folder"));
+    }
+
+    #[test]
+    fn validate_destination_creates_missing_target_and_verifies_write() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("nested").join("dst");
+
+        validate_destination(&target, &[]).unwrap();
+        assert!(target.is_dir());
+    }
+
+    #[test]
+    fn validate_destination_rejects_pasting_folder_into_itself() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("source");
+        let inside = source.join("sub");
+        std::fs::create_dir_all(&inside).unwrap();
+
+        let err = validate_destination(&inside, &[source]).unwrap_err();
+        assert!(err.to_string().contains("into itself"));
+    }
 }

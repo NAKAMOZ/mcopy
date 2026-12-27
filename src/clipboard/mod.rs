@@ -9,7 +9,9 @@
 mod state;
 
 use crate::platform;
-use crate::util::path::{normalize_path, repair_shell_argument};
+use crate::util::path::{
+    decode_file_uri, normalize_path, repair_shell_argument,
+};
 use crate::{log_debug, log_warn};
 use arboard::Clipboard;
 use std::path::{Path, PathBuf};
@@ -100,6 +102,7 @@ fn resolve_paths(paths: &[PathBuf]) -> Vec<PathBuf> {
         // Copy verbs receive full file paths, which do not hit Explorer's
         // trailing-separator quoting artifact today — but repairing here too
         // means a future registry change cannot silently reintroduce it.
+        .map(decode_file_uri)
         .map(repair_shell_argument)
         .filter_map(|path| match path.canonicalize() {
             Ok(resolved) => Some(normalize_path(resolved)),

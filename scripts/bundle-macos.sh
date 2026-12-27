@@ -20,11 +20,12 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 . "$(dirname "$0")/identity.sh"
 
-BIN="${1:-target/release/mcopy}"
+TARGET_DIR="${CARGO_TARGET_DIR:-target}"
+BIN="${1:-$TARGET_DIR/release/mcopy}"
 if [ ! -f "$BIN" ]; then
   echo "binary not found at $BIN — building release…" >&2
-  cargo build --release
-  BIN="target/release/mcopy"
+  cargo build --release --locked
+  BIN="$TARGET_DIR/release/mcopy"
 fi
 
 [ -f logo.icns ] || { echo "error: logo.icns missing — run scripts/make-icns.sh" >&2; exit 1; }

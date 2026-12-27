@@ -12,8 +12,8 @@
 
 use crate::ui::assets::register_fonts;
 use crate::ui::shutdown::{self, quit_when_last_window_closes};
-use crate::ui::theme::Palette;
-use crate::ui::widgets::logo_mark;
+use crate::ui::theme::{ButtonTone, Palette};
+use crate::ui::widgets::{action_button, logo_mark};
 use gpui::*;
 
 const NOTICE_WIDTH: f32 = 380.0;
@@ -96,25 +96,17 @@ impl Render for NoticeWindow {
             )
             .child(
                 div()
-                    .id("dismiss-notice")
                     .absolute()
                     .right(px(SIDE_PADDING))
                     .bottom(px(SIDE_PADDING))
-                    .w(px(84.))
-                    .h(px(30.))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded(px(8.))
-                    .text_size(px(13.))
-                    .font_weight(FontWeight::BOLD)
-                    .bg(rgb(palette.neutral_fill))
-                    .text_color(rgb(palette.on_fill_text))
-                    .hover(|this| this.bg(rgb(palette.neutral_hover)))
-                    .active(|this| this.bg(rgb(palette.neutral_active)))
-                    .cursor_pointer()
-                    .on_click(dismiss)
-                    .child("OK"),
+                    .child(action_button(
+                        "dismiss-notice",
+                        "OK",
+                        ButtonTone::Primary,
+                        false,
+                        &palette,
+                        dismiss,
+                    )),
             )
     }
 }
