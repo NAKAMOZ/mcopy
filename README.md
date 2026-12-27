@@ -405,16 +405,18 @@ covers local Inno Setup builds and optional standalone releases.
 ./scripts/package-linux.sh           # needs appimagetool (auto-downloaded if missing)
 ```
 
-Bumping the version means editing `Cargo.toml` only — the Windows version
+The package version in `Cargo.toml` is the source for the Windows version
 resource, the Inno installer, the `.app` bundle, the AppImage filename and the
-registry manifests all read it from there.
+registry manifests.
 
 Manual test coverage that CI cannot reach is listed in
 [docs/VALIDATION.md](docs/VALIDATION.md).
 
 ### Releasing
 
-Bump `version` in `Cargo.toml`, add a `CHANGELOG.md` section for it, commit, then:
+Bump `version` in `Cargo.toml`, refresh `Cargo.lock` with `cargo check`, and
+update `CHANGELOG.md` and the Linux AppStream release history. Commit the
+changes and run the release script from `main`:
 
 ```bash
 scripts/release.sh                   # or --dry-run to preview
