@@ -60,7 +60,7 @@ pub fn copy_paths_to_clipboard(paths: &[PathBuf]) -> anyhow::Result<()> {
     }
 
     let state = store.store(&resolved)?;
-    publish(&state);
+    SystemOutput.publish(&state);
     Ok(())
 }
 
@@ -78,7 +78,7 @@ pub fn append_paths_to_clipboard(paths: &[PathBuf]) -> anyhow::Result<()> {
     }
 
     let state = store.append(&resolved, SESSION_WINDOW)?;
-    publish(&state);
+    SystemOutput.publish(&state);
     Ok(())
 }
 
@@ -90,9 +90,7 @@ pub fn current_state() -> ClipboardState {
 /// Forget the copy state.
 pub fn clear_clipboard() -> anyhow::Result<()> {
     let store = ClipboardStore::new();
-    let result = store.clear();
-    platform::sync_paste_visibility(store.has_payload());
-    result
+    SystemOutput.sync_after(&store, store.clear())
 }
 
 /// Canonicalize the selection, dropping anything that cannot be resolved.
@@ -118,30 +116,60 @@ fn resolve_paths(paths: &[PathBuf]) -> Vec<PathBuf> {
         .collect()
 }
 
-/// Mirror the state outward: system clipboard plus shell menu visibility.
-///
-/// Both are best-effort. A headless session or a Wayland compositor without
-/// `wlr-data-control` will refuse the clipboard write, and that must not fail
-/// the copy — the store already holds the authoritative state.
-fn publish(state: &ClipboardState) {
-    let text = state
-        .items()
-        .iter()
-        .map(|path| normalize_path(path.clone()).to_string_lossy().into_owned())
-        .collect::<Vec<_>>()
-        .join("\n");
+// Only explicit Copy and Append publish text. Finishing or clearing a selection
+// must leave any clipboard data written meanwhile by another app untouched.
+trait ClipboardOutput {
+    fn set_text(&mut self, text: String);
+    fn show_paste(&mut self, available: bool);
 
-    match Clipboard::new() {
-        Ok(mut clipboard) => {
-            if let Err(error) = clipboard.set_text(text) {
-                log_debug!("system clipboard write skipped: {error}");
-            }
-        },
-        Err(error) => log_debug!("no system clipboard available: {error}"),
+    fn publish(&mut self, state: &ClipboardState) {
+        let text = state
+            .items()
+            .iter()
+            .map(|path| {
+                normalize_path(path.clone()).to_string_lossy().into_owned()
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        self.set_text(text);
+        self.show_paste(!state.is_empty());
     }
 
-    // Show the Paste verb exactly when pasting would do something.
-    platform::sync_paste_visibility(!state.is_empty());
+    fn sync_after(
+        &mut self,
+        store: &ClipboardStore,
+        result: anyhow::Result<()>,
+    ) -> anyhow::Result<()> {
+        self.show_paste(store.has_payload());
+        result
+    }
+
+    fn finish(
+        &mut self,
+        store: &ClipboardStore,
+        pasted: &ClipboardState,
+        summary: crate::CopySummary,
+    ) -> anyhow::Result<()> {
+        self.sync_after(store, store.settle_paste(pasted, summary))
+    }
+}
+
+struct SystemOutput;
+
+impl ClipboardOutput for SystemOutput {
+    fn set_text(&mut self, text: String) {
+        match Clipboard::new() {
+            Ok(mut clipboard) => {
+                if let Err(error) = clipboard.set_text(text) {
+                    log_debug!("system clipboard write skipped: {error}");
+                }
+            },
+            Err(error) => log_debug!("no system clipboard available: {error}"),
+        }
+    }
+    fn show_paste(&mut self, available: bool) {
+        platform::sync_paste_visibility(available);
+    }
 }
 
 /// Begin a paste, taking the single-flight lock.
@@ -175,9 +203,7 @@ pub fn finish_paste(
     summary: crate::CopySummary,
 ) -> anyhow::Result<()> {
     let store = ClipboardStore::new();
-    let result = store.settle_paste(pasted, summary);
-    platform::sync_paste_visibility(store.has_payload());
-    result
+    SystemOutput.finish(&store, pasted, summary)
 }
 
 /// Re-assert menu visibility from the state on disk.
@@ -259,6 +285,73 @@ pub fn try_target_is_inside_sources(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[derive(Default)]
+    struct FakeOutput {
+        text: String,
+        visible: bool,
+    }
+
+    impl ClipboardOutput for FakeOutput {
+        fn set_text(&mut self, text: String) {
+            self.text = text;
+        }
+        fn show_paste(&mut self, available: bool) {
+            self.visible = available;
+        }
+    }
+
+    #[tokio::test]
+    async fn finishing_a_transfer_preserves_new_system_text_and_late_items() {
+        use crate::{ProgressPhase, collect_files, copy_files_with_progress};
+        use std::sync::{Arc, Mutex};
+
+        let dir = tempfile::tempdir().unwrap();
+        let store = Arc::new(ClipboardStore::at(dir.path().join("state")));
+        let target = dir.path().join("dst");
+        std::fs::create_dir(&target).unwrap();
+        let first = dir.path().join("first");
+        let late = dir.path().join("late");
+        std::fs::write(&first, vec![42; 5 * 1024 * 1024]).unwrap();
+        std::fs::write(&late, b"later").unwrap();
+        let selection = store.store(std::slice::from_ref(&first)).unwrap();
+        let output = Arc::new(Mutex::new(FakeOutput::default()));
+        output.lock().unwrap().publish(&selection);
+        let callback = {
+            let store = store.clone();
+            let output = output.clone();
+            let late = late.clone();
+            move |update: crate::ProgressUpdate| {
+                if update.phase != ProgressPhase::Chunk {
+                    return;
+                }
+                let mut output = output.lock().unwrap();
+                if output.text == "other app" {
+                    return;
+                }
+                let added = store
+                    .append(std::slice::from_ref(&late), SESSION_WINDOW)
+                    .unwrap();
+                assert_eq!(added.items().len(), 2);
+                output.publish(&added);
+                output.text = "other app".into();
+            }
+        };
+        let items = collect_files(&first, &target).await.unwrap();
+        let summary =
+            copy_files_with_progress(items, 1, Some(Box::new(callback)), None)
+                .await
+                .unwrap();
+        let mut output = output.lock().unwrap();
+        output.finish(&store, &selection, summary).unwrap();
+        assert_eq!(output.text, "other app");
+        assert!(output.visible);
+        assert_eq!(store.load().items(), &[late]);
+        assert!(!target.join("late").exists());
+        output.sync_after(&store, store.clear()).unwrap();
+        assert!(!output.visible);
+        assert_eq!(output.text, "other app");
+    }
 
     #[test]
     fn every_refusal_explains_itself() {

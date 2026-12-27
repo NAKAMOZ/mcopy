@@ -4,9 +4,9 @@
 
 | Alan | Güncel durum |
 | --- | --- |
-| Son tamamlanan iş | H01–H08 · Yerel düzeltmeler ve Windows otomatik testleri |
-| Üzerinde çalışılan görev | Yok |
-| Sıradaki adım | **R01** · Aktarım sırasında başka bir uygulamada kopyalanan metnin korunduğunu doğrula. |
+| Son tamamlanan iş | R01 · Sistem panosunda daha yeni içeriği koru |
+| Üzerinde çalışılan görev | R02 |
+| Sıradaki adım | **R02** · Silinen ve geçici olarak erişilemeyen kaynakları ayır. |
 | Engel veya bekleyen karar | H05 · Gerçek ağ paylaşımında çift yönlü kopyalama testi kullanıcı isteğiyle beklemede. |
 
 Sürüm numaraları önerilen çalışma sırasını gösterir. Önce doğrulanan hataları ele al. Sonraki aşamalarda ölçümlere ve test sonuçlarına göre öncelikleri güncelle.
@@ -90,10 +90,10 @@ Bu bölümdeki maddeler kod incelemesinden geliyor. Önce ilgili ortamda davran�
 
 ### Kullanıcı verisi ve iptal davranışı
 
-- [ ] **R01 · Sistem panosunda daha yeni içeriği koru** · [Pano yayını](src/clipboard/mod.rs)
-  - [ ] Uzun bir aktarıma başla ve aktarım sürerken başka bir uygulamadan metin kopyalanmasını taklit et.
+- [x] **R01 · Sistem panosunda daha yeni içeriği koru** · [Pano yayını](src/clipboard/mod.rs)
+  - [x] Uzun bir aktarıma başla ve aktarım sürerken başka bir uygulamadan metin kopyalanmasını taklit et.
   - [x] mcopy oturumunu temizleme ve menüyü güncelleme işlemlerini sistem panosuna metin yazma işleminden ayır. Bu ayrım H03 ve H08 kapsamında yapıldı.
-  - [ ] **Kabul** — Aktarım bittiğinde yeni metin sistem panosunda, H03 kapsamında sonradan eklenen seçim de mcopy’de kalıyor.
+  - [x] **Kabul** — Aktarım bittiğinde yeni metin sistem panosunda, H03 kapsamında sonradan eklenen seçim de mcopy’de kalıyor.
 
 - [ ] **R02 · Geçici erişim kaybında seçimi sakla** · [Kaynak doğrulama](src/clipboard/state.rs) · [Hata sınıfları](src/copy/error.rs)
   - [ ] Silinmiş dosya, erişim reddi ve bağlantısı kopmuş ağ paylaşımı durumlarını ayrı test et.
@@ -243,6 +243,7 @@ Yeni kayıtları en üste ekle. Tarih veya commit, görev kimliği, doğrulama s
 
 | Tarih veya commit | Görev | Yapılan ve doğrulanan | Sonraki adım veya engel |
 | --- | --- | --- | --- |
+| 2026-12-27 | R01 | 5 MiB aktarımın ilk parçasında ikinci seçim eklendi ve başka uygulamanın metin kopyalaması taklit edildi. Yapıştırma ve temizleme metni değiştirmedi. İkinci seçim yapıştırma sonrası kaldı. Yalıtılmış pano ile 174 test geçti. | R02 · Silinen ve geçici olarak erişilemeyen kaynakları ayır. |
 | 2026-12-27 | H01–H08 son kontrolleri | Windows x64 üzerinde biçim kontrolü ve iki Clippy denetimi geçti. Standart yapılandırmada 202, `microsoft-store` ile 170 test geçti. İkisinde de sadece `unc_copy_round_trip` atlandı. Bağımlılık uyarısı R09’da izleniyor. | R01 · Sistem panosunu sınamaya başla. H05 gerçek paylaşım testi ertelendi. Linux, macOS ve kurulu MSIX ile masaüstü doğrulaması yapılmadı. |
 | `5d0aa56` | H02 ve H06 ek kontrol | Alt klasör çakışmasında iptal testi önce dört öğeyi de iptal saydı. Düzeltmeden sonra hazır üst klasör tamamlanan bir öğe, kalan üç öğe iptal olarak sayıldı. 179 kitaplık, çakışma ve yapıştırma testi geçti. | Windows standart ve Microsoft Store denetimleri. |
 | `45b9d90` | H01 ek kontrol | İkinci kaynağın seçili klasöre veya dosyaya yazabildiği durum önce testte doğrulandı. Kaynak sırası değişse de artık işlem başlamıyor. 201 test geçti. | H02 ve H06 · Hazırlık sırasında iptal sayılarını doğrula. |
