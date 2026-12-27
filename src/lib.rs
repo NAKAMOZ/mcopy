@@ -42,8 +42,8 @@ pub const APP_COPYRIGHT: &str = "Copyright (c) 2026 Nevzat ÇELİKKANAT";
 pub use copy::{
     ConflictAction, ConflictDecision, ConflictInfo, ConflictPolicy,
     ConflictReceiver, ConflictRequest, ConflictResolver, CopyController,
-    CopyErrorKind, CopyItem, CopyItemKind, ProgressCallback, ProgressPhase,
-    ProgressUpdate, collect_files, copy_files_with_options,
+    CopyErrorKind, CopyItem, CopyItemKind, CopySummary, ProgressCallback,
+    ProgressPhase, ProgressUpdate, collect_files, copy_files_with_options,
     copy_files_with_progress, precreate_directories,
 };
 pub use util::path::{

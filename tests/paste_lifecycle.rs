@@ -11,8 +11,8 @@
 
 use mcopy::clipboard::{ClipboardState, ClipboardStore, SESSION_WINDOW};
 use mcopy::{
-    CopyController, CopyErrorKind, ProgressPhase, ProgressUpdate,
-    collect_files, copy_files_with_progress, precreate_directories,
+    CopyController, CopyErrorKind, CopySummary, ProgressUpdate, collect_files,
+    copy_files_with_progress, precreate_directories,
 };
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -52,26 +52,13 @@ impl Workspace {
     }
 }
 
-/// Outcome of running one paste against a destination.
-struct PasteOutcome {
-    completed: usize,
-    failed: usize,
-    kinds: Vec<CopyErrorKind>,
-}
-
-impl PasteOutcome {
-    fn succeeded(&self) -> bool {
-        self.failed == 0
-    }
-}
-
 /// Run the copy engine over `sources` into `target`, exactly as `run_paste`
 /// does, but without opening a window.
 async fn paste(
     sources: &[PathBuf],
     target: &Path,
     controller: &CopyController,
-) -> PasteOutcome {
+) -> CopySummary {
     let mut items = Vec::new();
     for source in sources {
         items.extend(
@@ -81,63 +68,21 @@ async fn paste(
         );
     }
 
-    precreate_directories(&items).await.expect("precreate dirs");
-
-    let completed = Arc::new(Mutex::new(0usize));
-    let failed = Arc::new(Mutex::new(0usize));
-    let kinds = Arc::new(Mutex::new(Vec::new()));
-
-    let callback = {
-        let completed = completed.clone();
-        let failed = failed.clone();
-        let kinds = kinds.clone();
-        Box::new(move |update: ProgressUpdate| match update.phase {
-            ProgressPhase::Finished => *completed.lock().unwrap() += 1,
-            ProgressPhase::Failed => {
-                *failed.lock().unwrap() += 1;
-                if let Some(kind) = update.error {
-                    kinds.lock().unwrap().push(kind);
-                }
-            },
-            ProgressPhase::Chunk
-            | ProgressPhase::Started
-            | ProgressPhase::Skipped => {},
-        })
-    };
-
-    copy_files_with_progress(
-        items,
-        4,
-        Some(callback),
-        Some(controller.clone()),
-    )
-    .await
-    .expect("the queue itself must not fail");
-
-    let completed = *completed.lock().unwrap();
-    let failed = *failed.lock().unwrap();
-    let kinds = kinds.lock().unwrap().clone();
-    PasteOutcome {
-        completed,
-        failed,
-        kinds,
-    }
+    precreate_directories(&items).await.unwrap();
+    copy_files_with_progress(items, 4, None, Some(controller.clone()))
+        .await
+        .expect("the queue itself must not fail")
 }
 
-/// Mirror of the decision `run_paste` makes: consume the copy state only when
-/// the paste finished cleanly.
 fn settle(
     store: &ClipboardStore,
     state: &ClipboardState,
-    outcome: &PasteOutcome,
-    controller: &CopyController,
+    outcome: &CopySummary,
 ) {
-    let ClipboardState::Copied { session, .. } = state else {
-        return;
-    };
-
-    if outcome.succeeded() && !controller.is_cancelled() {
-        store.consume(*session);
+    if let ClipboardState::Copied { session, .. } = state {
+        if outcome.ensure_success().is_ok() {
+            store.consume(*session);
+        }
     }
 }
 
@@ -152,7 +97,7 @@ async fn a_successful_paste_clears_the_copy_state() {
 
     let controller = CopyController::new();
     let outcome = paste(state.items(), &target, &controller).await;
-    settle(&workspace.store, &state, &outcome, &controller);
+    settle(&workspace.store, &state, &outcome);
 
     assert!(target.join("report.txt").exists(), "the file was copied");
     assert_eq!(
@@ -171,7 +116,7 @@ async fn the_paste_state_stays_gone_across_a_restart() {
     let state = workspace.store.store(&[source]).expect("store");
     let controller = CopyController::new();
     let outcome = paste(state.items(), &target, &controller).await;
-    settle(&workspace.store, &state, &outcome, &controller);
+    settle(&workspace.store, &state, &outcome);
 
     // A second store over the same directory models a fresh process, i.e. the
     // user restarting the machine and right-clicking again.
@@ -191,13 +136,27 @@ async fn a_cancelled_paste_keeps_the_copy_state() {
     // Cancel before any work starts, so the queue drains without copying.
     controller.cancel();
     let outcome = paste(state.items(), &target, &controller).await;
-    settle(&workspace.store, &state, &outcome, &controller);
+    settle(&workspace.store, &state, &outcome);
 
-    assert_eq!(outcome.completed, 0, "nothing should have been copied");
+    assert_eq!(outcome.copied, 0, "nothing should have been copied");
     assert!(
         !workspace.store.load().is_empty(),
         "a cancelled paste must leave the copy state intact so it can be retried"
     );
+}
+
+#[tokio::test]
+async fn partial_failure_keeps_the_selection_without_a_progress_callback() {
+    let w = Workspace::new();
+    let a = w.file("src/a", "one");
+    let b = w.file("src/b", "two");
+    let target = w.dir("out");
+    w.dir("out/b");
+    let state = w.store.store(&[a, b]).unwrap();
+    let outcome = paste(state.items(), &target, &CopyController::new()).await;
+    assert_eq!((outcome.copied, outcome.failed), (1, 1));
+    settle(&w.store, &state, &outcome);
+    assert_eq!(w.store.load().items(), state.items());
 }
 
 #[tokio::test]
@@ -328,9 +287,9 @@ async fn pasting_a_directory_tree_reproduces_its_structure() {
     let state = workspace.store.store(&[source]).expect("store");
     let controller = CopyController::new();
     let outcome = paste(state.items(), &target, &controller).await;
-    settle(&workspace.store, &state, &outcome, &controller);
+    settle(&workspace.store, &state, &outcome);
 
-    assert!(outcome.succeeded(), "kinds: {:?}", outcome.kinds);
+    assert!(outcome.succeeded(), "{outcome:?}");
     assert_eq!(
         std::fs::read_to_string(target.join("tree/one.txt")).unwrap(),
         "1"

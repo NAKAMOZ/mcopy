@@ -337,7 +337,9 @@ fn resolve_visual_state(
     palette: &Palette,
 ) -> VisualState {
     if snapshot.is_terminal() {
-        if snapshot.is_failed() {
+        if snapshot.is_failed()
+            || (snapshot.failed_files > 0 && !snapshot.is_cancelled_terminal())
+        {
             VisualState {
                 status_label: "Copy Failed",
                 status_color: palette.error_text,

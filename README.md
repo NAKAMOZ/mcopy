@@ -165,6 +165,12 @@ Use `--on-conflict overwrite`, `--on-conflict skip` or `--on-conflict rename`
 on either copy path. The graphical paste defaults to `ask`. Direct terminal
 copies keep the previous overwrite default.
 
+A successful copy exits with code `0`, including items intentionally skipped
+by the conflict policy. A refusal, cancellation or failed item returns a
+nonzero code, including with `--no-progress`. Other readable items still copy.
+A partial paste keeps the selection available for retry. Both commands reject
+a destination inside a source directory before creating it.
+
 ```console
 mcopy paste Downloads --on-conflict rename
 mcopy photos backup --on-conflict skip --no-progress

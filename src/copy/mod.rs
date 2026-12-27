@@ -35,6 +35,49 @@ const COPY_BUFFER_SIZE: usize = 256 * 1024;
 /// the UI on every read syscall.
 const CHUNK_REPORT_INTERVAL: u64 = 1024 * 1024;
 
+/// Final counts include directories and are available without a progress callback.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct CopySummary {
+    pub copied: usize,
+    pub skipped: usize,
+    pub failed: usize,
+    pub cancelled: usize,
+    /// A cancel may arrive while the last non-interruptible write is finishing.
+    pub was_cancelled: bool,
+}
+
+impl CopySummary {
+    pub fn cancelled(total: usize) -> Self {
+        Self {
+            was_cancelled: true,
+            cancelled: total,
+            ..Self::default()
+        }
+    }
+
+    pub fn succeeded(&self) -> bool {
+        self.failed == 0 && self.cancelled == 0 && !self.was_cancelled
+    }
+
+    pub fn ensure_success(&self) -> anyhow::Result<()> {
+        if !self.succeeded() {
+            let status = if self.was_cancelled {
+                "Copy cancelled"
+            } else {
+                "Copy incomplete"
+            };
+            anyhow::bail!(
+                "{status}: {} copied, {} skipped, {} failed, {} cancelled",
+                self.copied,
+                self.skipped,
+                self.failed,
+                self.cancelled
+            );
+        }
+        Ok(())
+    }
+}
+
 enum ItemOutcome {
     /// Bytes not yet reported via [`ProgressPhase::Chunk`].
     Copied(u64),
@@ -49,7 +92,7 @@ pub async fn copy_files_with_progress(
     concurrency: usize,
     callback: Option<ProgressCallback>,
     control: Option<CopyController>,
-) -> anyhow::Result<()> {
+) -> anyhow::Result<CopySummary> {
     copy_files_with_options(
         items,
         concurrency,
@@ -67,7 +110,8 @@ pub async fn copy_files_with_options(
     callback: Option<ProgressCallback>,
     control: Option<CopyController>,
     conflict: ConflictResolver,
-) -> anyhow::Result<()> {
+) -> anyhow::Result<CopySummary> {
+    let mut summary = CopySummary::default();
     let items_processed = Arc::new(AtomicUsize::new(0));
     let control = control.unwrap_or_default();
 
@@ -78,16 +122,8 @@ pub async fn copy_files_with_options(
         let conflict = conflict.clone();
 
         async move {
-            if control.is_cancelled() {
-                return;
-            }
-
             if !control.wait_until_resumed().await {
-                return;
-            }
-
-            if control.is_cancelled() {
-                return;
+                return None;
             }
 
             // Capture the file name early so failures can still update the UI.
@@ -130,7 +166,7 @@ pub async fn copy_files_with_options(
                 ItemOutcome::Skipped => {
                     (ProgressPhase::Skipped, item.size, None)
                 },
-                ItemOutcome::Cancelled => return,
+                ItemOutcome::Cancelled => return None,
                 ItemOutcome::Failed(kind, message) => {
                     log_warn!(
                         "copy failed ({kind:?}): {} -> {} | {message}",
@@ -152,13 +188,24 @@ pub async fn copy_files_with_options(
                     error,
                 });
             }
+            Some(phase)
         }
     }))
-    .buffer_unordered(concurrency)
-    .for_each(|_| async {})
+    .buffer_unordered(concurrency.max(1))
+    .for_each(|phase| {
+        match phase {
+            Some(ProgressPhase::Finished) => summary.copied += 1,
+            Some(ProgressPhase::Skipped) => summary.skipped += 1,
+            Some(ProgressPhase::Failed) => summary.failed += 1,
+            None => summary.cancelled += 1,
+            _ => unreachable!("only terminal phases reach the summary"),
+        }
+        std::future::ready(())
+    })
     .await;
 
-    Ok(())
+    summary.was_cancelled = control.is_cancelled();
+    Ok(summary)
 }
 
 async fn copy_item(

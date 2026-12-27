@@ -1,6 +1,6 @@
 use crate::copy::CopyErrorKind;
 use crate::ui::theme::AUTO_CLOSE_DELAY;
-use crate::{CopyController, ProgressPhase, ProgressUpdate};
+use crate::{CopyController, CopySummary, ProgressPhase, ProgressUpdate};
 use std::{
     sync::{
         Arc, Mutex,
@@ -240,6 +240,23 @@ impl CopyProgress {
         matches!(shared.terminal_state, Some(TerminalState::Failed(_)))
     }
 
+    pub fn finish(&self, summary: CopySummary) {
+        self.inner
+            .completed_files
+            .store(summary.copied, Ordering::Relaxed);
+        self.inner
+            .failed_files
+            .store(summary.failed, Ordering::Relaxed);
+        self.inner
+            .skipped_files
+            .store(summary.skipped, Ordering::Relaxed);
+        if summary.was_cancelled {
+            self.cancelled();
+        } else {
+            self.complete();
+        }
+    }
+
     pub fn complete(&self) {
         self.mark_terminal(TerminalState::Completed);
     }
@@ -435,11 +452,8 @@ impl CopyProgressSnapshot {
             "items"
         };
         let kind = self.dominant_error.unwrap_or(CopyErrorKind::Other);
-        let mut summary = format!(
-            "{} {noun} skipped: {}",
-            self.failed_files,
-            kind.describe()
-        );
+        let mut summary =
+            format!("{} {noun} failed: {}", self.failed_files, kind.describe());
 
         if let Some(hint) = kind.hint() {
             summary.push(' ');
@@ -460,6 +474,9 @@ impl CopyProgressSnapshot {
 
     pub fn window_title(&self, controller: &CopyController) -> String {
         match &self.terminal_state {
+            Some(TerminalState::Completed) if self.failed_files > 0 => {
+                "mcopy - Copy incomplete".to_string()
+            },
             Some(TerminalState::Completed) => "mcopy - Completed".to_string(),
             Some(TerminalState::Cancelled) => "mcopy - Cancelled".to_string(),
             Some(TerminalState::Failed(_)) => "mcopy - Failed".to_string(),
@@ -601,9 +618,9 @@ mod tests {
         let snapshot = progress.snapshot();
         let summary =
             snapshot.failure_summary().expect("failures were recorded");
-        assert!(summary.starts_with("2 items skipped: permission denied"));
+        assert!(summary.starts_with("2 items failed: permission denied"));
         // The actionable next step must ride along with the cause.
-        assert!(summary.len() > "2 items skipped: permission denied".len());
+        assert!(summary.len() > "2 items failed: permission denied".len());
         assert!(snapshot.failure_is_actionable());
     }
 
@@ -617,8 +634,27 @@ mod tests {
                 .snapshot()
                 .failure_summary()
                 .unwrap()
-                .starts_with("1 item skipped:")
+                .starts_with("1 item failed:")
         );
+    }
+
+    #[test]
+    fn incomplete_summary_updates_title_and_counts() {
+        let progress = CopyProgress::new(3);
+        progress.finish(CopySummary {
+            copied: 1,
+            skipped: 1,
+            failed: 1,
+            ..Default::default()
+        });
+        let snapshot = progress.snapshot();
+        assert_eq!(snapshot.processed_files(), 3);
+        assert_eq!(snapshot.failed_files, 1);
+        assert_eq!(
+            snapshot.window_title(&CopyController::new()),
+            "mcopy - Copy incomplete"
+        );
+        assert!(!snapshot.should_auto_close);
     }
 
     #[test]

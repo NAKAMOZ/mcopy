@@ -4,9 +4,9 @@
 
 | Alan | Güncel durum |
 | --- | --- |
-| Son tamamlanan iş | H01 · Kaynak klasörün kendi içine kopyalanmasını engelle |
-| Üzerinde çalışılan görev | H02 |
-| Sıradaki adım | **H02** · Kısmi hataları motor sonucuna ve çıkış koduna taşı. |
+| Son tamamlanan iş | H02 · Eksik kopyanın başarı bildirmesini önle |
+| Üzerinde çalışılan görev | H03 |
+| Sıradaki adım | **H03** · Yapıştırmaya sonradan eklenen öğeleri koru. |
 | Engel veya bekleyen karar | Yok |
 
 Sürüm numaraları önerilen çalışma sırasını gösterir. Önce doğrulanan hataları ele al. Sonraki aşamalarda ölçümlere ve test sonuçlarına göre öncelikleri güncelle.
@@ -38,12 +38,12 @@ Sürüm numaraları önerilen çalışma sırasını gösterir. Önce doğrulana
   - [x] Eksik hedefleri en yakın mevcut üst dizinden çöz. `..` ve sembolik bağlantı üzerinden kaynak ağacına dönen yolları da denetle. Çoklu seçimde her kaynağı kontrol et.
   - [x] **Kabul** — Kaynağın kendisi ve mevcut veya eksik alt dizinleri hedef olduğunda işlem reddediliyor. İki özgün içerik de değişmiyor, yeni dizin oluşmuyor. Kaynağı üst dizinine yapıştırmak hâlâ `- Copy` adlı kopya oluşturuyor.
 
-- [ ] **H02 · Yüksek · Eksik kopyanın başarı bildirmesini önle** · [Motor](src/copy/mod.rs) · [Komutlar](src/cli/commands.rs) · [Pencere](src/ui/progress/mod.rs) · [İşlem testleri](tests/paste_lifecycle.rs)
-  - [ ] İki dosyadan birini okumaya kilitle. Ayrıca tek dosyanın hedefte aynı adlı klasörle çakıştığı durumu sına. Her iki testi ilerleme göstergesi açıkken ve `--no-progress` ile çalıştır.
-  - [ ] Motorun kopyalanan, bilinçli atlanan, başarısız olan ve iptal edilen öğeleri ayrı bildiren bir sonuç döndürmesini sağla. İlerleme dinleyicisi olmadan da sonuç alınabilsin.
-  - [ ] CLI çıkış kodunu, hata özetini, pencere başlığını ve pano tüketme kararını bu sonuçtan üret. `report_paste_error` ile bildirilen retleri ve iptali de kapsa.
-  - [ ] [Pencere durumunu](src/ui/progress/state.rs) ve [kullanım belgesini](README.md) güncelle. `tests/paste_lifecycle.rs` içindeki `settle` yardımcısının üretim kodundaki kararı doğrudan sınamasını sağla.
-  - [ ] **Kabul** — Sağlam dosya kopyalanıyor. Hata veya ret durumunda çıkış kodu sıfırdan farklı, başlık ve hata sayısı doğru. İptal ve kısmi hata seçimi koruyor. Kullanıcının seçtiği `skip` hata sayılmıyor.
+- [x] **H02 · Yüksek · Eksik kopyanın başarı bildirmesini önle** · [Motor](src/copy/mod.rs) · [Komutlar](src/cli/commands.rs) · [Pencere](src/ui/progress/mod.rs) · [İşlem testleri](tests/paste_lifecycle.rs)
+  - [x] İki dosyadan birini okumaya kilitle. Ayrıca tek dosyanın hedefte aynı adlı klasörle çakıştığı durumu sına. Her iki testi ilerleme göstergesi açıkken ve `--no-progress` ile çalıştır.
+  - [x] Motorun kopyalanan, bilinçli atlanan, başarısız olan ve iptal edilen öğeleri ayrı bildiren bir sonuç döndürmesini sağla. İlerleme dinleyicisi olmadan da sonuç alınabilsin.
+  - [x] CLI çıkış kodunu, hata özetini, pencere başlığını ve pano tüketme kararını bu sonuçtan üret. `report_paste_error` ile bildirilen retleri ve iptali de kapsa.
+  - [x] [Pencere durumunu](src/ui/progress/state.rs) ve [kullanım belgesini](README.md) güncelle. `tests/paste_lifecycle.rs` içindeki `settle` yardımcısının üretim kodundaki kararı doğrudan sınamasını sağla.
+  - [x] **Kabul** — Sağlam dosya kopyalanıyor. Hata veya ret durumunda çıkış kodu sıfırdan farklı, başlık ve hata sayısı doğru. İptal ve kısmi hata seçimi koruyor. Kullanıcının seçtiği `skip` hata sayılmıyor.
 
 ### Pano, eşzamanlılık ve ağ yolları
 
@@ -240,5 +240,6 @@ Yeni kayıtları en üste ekle. Tarih veya commit, görev kimliği, doğrulama s
 
 | Tarih veya commit | Görev | Yapılan ve doğrulanan | Sonraki adım veya engel |
 | --- | --- | --- | --- |
+| 2026-12-27 | H02 | İki CLI regresyonu önce sıfır koduyla hatalı sonuç verdi. Düzeltme sonrası 173 test geçti. Kilitli dosya, tür çakışması, pencere durumu ve kısmi hata kapsandı. | H03 · Yapıştırmaya sonradan eklenen öğeleri koru. |
 | 2026-12-27 | H01 | Regresyon testi önce özgün içeriğin değiştiğini gösterdi. Ortak doğrulamadan sonra Windows’ta 150 kitaplık, 7 komut ve 2 CLI testi geçti. Unix bağlantı testi CI’da çalışacak. | H02 · Kısmi hataları motor sonucuna ve çıkış koduna taşı. |
 | `0fd6558` | İlk inceleme | Windows x64, Rust 1.99.1. Biçim ve iki Clippy denetimi geçti. Standart yapıda 178, Store özellikli yapıda 146 test geçti. Ek denemelerde H01–H08 yeniden üretildi. | H01 regresyon testini yaz. Grafik arayüz, kurulu MSIX, gerçek ağ paylaşımı, canlı güncelleme, Linux ve macOS henüz sınanmadı. |

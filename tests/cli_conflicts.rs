@@ -71,6 +71,53 @@ fn direct_copy_rejects_nested_destinations_before_writing() {
     );
 }
 
+fn assert_partial_copy_fails(src: &std::path::Path, dst: &std::path::Path) {
+    for silent in [false, true] {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_mcopy"));
+        cmd.arg(src).arg(dst);
+        if silent {
+            cmd.arg("--no-progress");
+        }
+        let output = cmd.output().unwrap();
+        assert!(!output.status.success(), "{output:?}");
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains("1 failed"),
+            "{output:?}"
+        );
+    }
+}
+
+#[test]
+fn file_over_directory_returns_failure() {
+    let root = tempfile::tempdir().unwrap();
+    let src = root.path().join("file.txt");
+    let dst = root.path().join("out");
+    fs::write(&src, b"source").unwrap();
+    fs::create_dir_all(dst.join("file.txt")).unwrap();
+    assert_partial_copy_fails(&src, &dst);
+    assert!(dst.join("file.txt").is_dir());
+}
+
+#[cfg(windows)]
+#[test]
+fn locked_source_returns_failure_but_copies_other_files() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let root = tempfile::tempdir().unwrap();
+    let src = root.path().join("tree");
+    let dst = root.path().join("out");
+    fs::create_dir(&src).unwrap();
+    fs::write(src.join("a"), b"copied").unwrap();
+    fs::write(src.join("b"), b"locked").unwrap();
+    let _lock = fs::File::options()
+        .read(true)
+        .share_mode(0)
+        .open(src.join("b"))
+        .unwrap();
+    assert_partial_copy_fails(&src, &dst);
+    assert_eq!(fs::read(dst.join("tree/a")).unwrap(), b"copied");
+    assert!(!dst.join("tree/b").exists());
+}
+
 #[test]
 fn direct_copy_preserves_sources_when_output_would_be_an_ancestor() {
     let root = tempfile::tempdir().unwrap();

@@ -8,8 +8,8 @@ use mcopy::ui;
 #[cfg(not(mcopy_store))]
 use mcopy::update;
 use mcopy::{
-    ConflictPolicy, ConflictResolver, CopyController, CopyItem, ProgressPhase,
-    ProgressUpdate, calculate_concurrency, collect_files,
+    ConflictPolicy, ConflictResolver, CopyController, CopyItem, CopySummary,
+    ProgressPhase, ProgressUpdate, calculate_concurrency, collect_files,
     copy_files_with_options, decode_file_uri, errln, log_error, log_info,
     normalize_path, outln, precreate_directories, repair_shell_argument,
 };
@@ -182,7 +182,7 @@ pub async fn run_paste(
     // GPUI must be constructed on the main thread on macOS. Keep the UI on the
     // current thread and run discovery + copying on Tokio worker threads.
     let copy_task = tokio::spawn(async move {
-        let result: anyhow::Result<()> = async {
+        let result: anyhow::Result<CopySummary> = async {
             let source_count = sources.len();
             let per_source: Vec<anyhow::Result<Vec<CopyItem>>> =
                 stream::iter(sources)
@@ -221,15 +221,10 @@ pub async fn run_paste(
             );
 
             if controller_clone.is_cancelled() {
-                return Ok(());
+                return Ok(CopySummary::cancelled(all_files.len()));
             }
 
-            // Pre-create destination folders.
             precreate_directories(&all_files).await?;
-
-            if controller_clone.is_cancelled() {
-                return Ok(());
-            }
 
             // Bridge copy updates into the UI state.
             let progress_for_callback = progress_clone.clone();
@@ -249,41 +244,22 @@ pub async fn run_paste(
         }
         .await;
 
-        if controller_clone.is_cancelled() {
-            progress_clone.cancelled();
-        } else if let Err(ref error) = result {
-            log_error!("paste failed: {error}");
-            progress_clone.fail(error.to_string());
-        } else {
-            progress_clone.complete();
+        match &result {
+            Ok(summary) => progress_clone.finish(*summary),
+            Err(error) => {
+                log_error!("paste failed: {error}");
+                progress_clone.fail(error.to_string());
+            },
         }
-
         result
     });
 
-    ui::show_progress_window(progress.clone(), controller.clone(), conflict_rx);
+    ui::show_progress_window(progress, controller, conflict_rx);
 
-    let outcome = copy_task.await?;
-
-    // Consume the copy state only when the paste actually finished: a
-    // cancelled or failed run keeps it so the user can simply try again.
-    let snapshot_failures = progress.failed_count();
-    if outcome.is_ok()
-        && !controller.is_cancelled()
-        && snapshot_failures == 0
-        && !progress.is_failed()
-    {
-        clipboard::finish_paste(session);
-    } else {
-        log_info!(
-            "keeping the copy state (cancelled={}, failures={}, fatal={})",
-            controller.is_cancelled(),
-            snapshot_failures,
-            progress.is_failed()
-        );
-    }
-
-    outcome
+    let summary = copy_task.await??;
+    summary.ensure_success()?;
+    clipboard::finish_paste(session);
+    Ok(())
 }
 
 /// Reject a destination before any work starts.
@@ -359,7 +335,7 @@ fn report_refusal(refusal: PasteRefusal) -> anyhow::Result<()> {
 fn report_paste_error(message: &str) -> anyhow::Result<()> {
     errln!("{message}");
     ui::show_notice_window("mcopy", message);
-    Ok(())
+    anyhow::bail!("{message}")
 }
 
 /// No subcommand: run the bare launch when no paths were given, otherwise run
@@ -517,7 +493,7 @@ async fn run_legacy(args: Args) -> anyhow::Result<()> {
                         .map(|kind| kind.describe())
                         .unwrap_or("unknown error");
                     current_clone.set_message(format!(
-                        "Skipped ({reason}): {}",
+                        "Failed ({reason}): {}",
                         update.file_name
                     ));
                     overall_clone.set_position(update.processed_files as u64);
@@ -532,14 +508,16 @@ async fn run_legacy(args: Args) -> anyhow::Result<()> {
             None,
             resolver,
         )
-        .await?;
+        .await?
+        .ensure_success()?;
 
         overall.finish_with_message("Copy completed!");
         current.finish_and_clear();
     } else {
         // Copy without terminal progress bars.
         copy_files_with_options(files, concurrency, None, None, resolver)
-            .await?;
+            .await?
+            .ensure_success()?;
     }
 
     let elapsed = start.elapsed();
