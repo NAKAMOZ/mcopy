@@ -128,9 +128,15 @@ pub fn run_status() -> anyhow::Result<()> {
     if state.is_empty() {
         outln!("Nothing is copied.");
     } else {
-        outln!("{} item(s) ready to paste:", state.items().len());
+        outln!("{} item(s) selected:", state.items().len());
         for item in state.items() {
-            outln!("  {}", normalize_path(item.clone()).display());
+            let path = normalize_path(item.clone());
+            match state.source_error(item) {
+                Some(kind) => {
+                    outln!("  {} ({})", path.display(), kind.describe())
+                },
+                None => outln!("  {}", path.display()),
+            }
         }
     }
     Ok(())
@@ -158,7 +164,10 @@ pub async fn run_paste(
         },
     };
 
-    if let Err(error) = validate_destination(&target, selection.items()) {
+    if let Err(error) = validate_output(
+        &target,
+        clipboard::paste_overlaps_sources(&target, &selection),
+    ) {
         return report_paste_error(&error.to_string());
     }
 
@@ -184,23 +193,16 @@ pub async fn run_paste(
         let result: anyhow::Result<CopySummary> = async {
             let sources = selection.items();
             let source_count = sources.len();
-            let per_source: Vec<anyhow::Result<Vec<CopyItem>>> =
-                stream::iter(0..source_count)
-                    .map(|i| collect_files(&sources[i], &target))
-                    .buffer_unordered(concurrency)
-                    .collect()
-                    .await;
+            let per_source: Vec<Vec<CopyItem>> = stream::iter(0..source_count)
+                .map(|index| {
+                    let source = &sources[index];
+                    plan_source(source, &target, selection.source_error(source))
+                })
+                .buffer_unordered(concurrency)
+                .collect()
+                .await;
 
-            let mut all_files = Vec::new();
-            for files in per_source {
-                match files {
-                    Ok(files) => all_files.extend(files),
-                    Err(error) => {
-                        log_error!("could not read a copied source: {error}");
-                        anyhow::bail!("Could not read a copied item: {error}");
-                    },
-                }
-            }
+            let all_files: Vec<_> = per_source.into_iter().flatten().collect();
 
             if all_files.is_empty() {
                 anyhow::bail!("{}", PasteRefusal::NothingToPaste.message());
@@ -269,6 +271,29 @@ pub async fn run_paste(
     copy_task.await?
 }
 
+async fn plan_source(
+    source: &Path,
+    target: &Path,
+    unavailable: Option<mcopy::CopyErrorKind>,
+) -> Vec<CopyItem> {
+    if let Some(kind) = unavailable {
+        return vec![CopyItem::source_failure(
+            source,
+            target,
+            kind,
+            kind.describe().into(),
+        )];
+    }
+    collect_files(source, target).await.unwrap_or_else(|error| {
+        vec![CopyItem::source_failure(
+            source,
+            target,
+            mcopy::CopyErrorKind::from_anyhow(&error),
+            error.to_string(),
+        )]
+    })
+}
+
 /// Reject a destination before any work starts.
 ///
 /// 0.2 called `create_dir_all` and began copying, so an unwritable or nonsense
@@ -277,7 +302,17 @@ fn validate_destination(
     target: &Path,
     sources: &[PathBuf],
 ) -> anyhow::Result<()> {
-    if clipboard::try_target_is_inside_sources(target, sources)? {
+    validate_output(
+        target,
+        clipboard::try_target_is_inside_sources(target, sources),
+    )
+}
+
+fn validate_output(
+    target: &Path,
+    overlap: std::io::Result<bool>,
+) -> anyhow::Result<()> {
+    if overlap? {
         anyhow::bail!(
             "The destination overlaps a selected source. Choose another folder instead of {}.",
             target.display()
@@ -573,6 +608,45 @@ mod tests {
 
         let err = validate_destination(&inside, &[source]).unwrap_err();
         assert!(err.to_string().contains("overlaps a selected source"));
+    }
+
+    #[tokio::test]
+    async fn unavailable_sources_do_not_abort_other_copies() {
+        let dir = tempfile::tempdir().unwrap();
+        let dst = dir.path().join("out");
+        std::fs::create_dir(&dst).unwrap();
+        let src = dir.path().join("ready");
+        std::fs::write(&src, b"ready").unwrap();
+        let mut items = plan_source(&src, &dst, None).await;
+        for kind in [
+            mcopy::CopyErrorKind::PermissionDenied,
+            mcopy::CopyErrorKind::Unavailable,
+        ] {
+            items.extend(
+                plan_source(
+                    &dir.path().join(kind.describe()),
+                    &dst,
+                    Some(kind),
+                )
+                .await,
+            );
+        }
+        items.extend(
+            plan_source(&dir.path().join("lost during planning"), &dst, None)
+                .await,
+        );
+        let summary = copy_files_with_options(
+            items,
+            2,
+            None,
+            None,
+            ConflictResolver::default(),
+        )
+        .await
+        .unwrap();
+        assert_eq!((summary.copied, summary.failed), (1, 3));
+        assert!(!summary.succeeded());
+        assert_eq!(std::fs::read(dst.join("ready")).unwrap(), b"ready");
     }
 
     #[test]

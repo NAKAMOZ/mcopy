@@ -4,9 +4,9 @@
 
 | Alan | Güncel durum |
 | --- | --- |
-| Son tamamlanan iş | R01 · Sistem panosunda daha yeni içeriği koru |
-| Üzerinde çalışılan görev | R02 |
-| Sıradaki adım | **R02** · Silinen ve geçici olarak erişilemeyen kaynakları ayır. |
+| Son tamamlanan iş | R02 · Geçici erişim kaybında seçimi sakla |
+| Üzerinde çalışılan görev | R03 |
+| Sıradaki adım | **R03** · Geniş bir ağaçta tarama ve dizin hazırlığı iptal sürelerini ölç. |
 | Engel veya bekleyen karar | H05 · Gerçek ağ paylaşımında çift yönlü kopyalama testi kullanıcı isteğiyle beklemede. |
 
 Sürüm numaraları önerilen çalışma sırasını gösterir. Önce doğrulanan hataları ele al. Sonraki aşamalarda ölçümlere ve test sonuçlarına göre öncelikleri güncelle.
@@ -95,10 +95,10 @@ Bu bölümdeki maddeler kod incelemesinden geliyor. Önce ilgili ortamda davran�
   - [x] mcopy oturumunu temizleme ve menüyü güncelleme işlemlerini sistem panosuna metin yazma işleminden ayır. Bu ayrım H03 ve H08 kapsamında yapıldı.
   - [x] **Kabul** — Aktarım bittiğinde yeni metin sistem panosunda, H03 kapsamında sonradan eklenen seçim de mcopy’de kalıyor.
 
-- [ ] **R02 · Geçici erişim kaybında seçimi sakla** · [Kaynak doğrulama](src/clipboard/state.rs) · [Hata sınıfları](src/copy/error.rs)
-  - [ ] Silinmiş dosya, erişim reddi ve bağlantısı kopmuş ağ paylaşımı durumlarını ayrı test et.
-  - [ ] `exists()` ile bütün hataları kayıp dosyaya dönüştüren denetimi değiştir. Geçici sorunları kullanıcıya bildir ve yeniden denenecek öğeleri koru.
-  - [ ] **Kabul** — Erişim geri geldiğinde aynı seçim yeniden kullanılabiliyor. Gerçekten silinen öğeler ayıklanıyor ve ulaşılabilen dosyalar işleniyor.
+- [x] **R02 · Geçici erişim kaybında seçimi sakla** · [Kaynak doğrulama](src/clipboard/state.rs) · [Hata sınıfları](src/copy/error.rs)
+  - [x] Silinmiş dosya, erişim reddi ve bağlantısı kopmuş ağ paylaşımı durumlarını ayrı test et.
+  - [x] `exists()` ile bütün hataları kayıp dosyaya dönüştüren denetimi değiştir. Geçici sorunları kullanıcıya bildir ve yeniden denenecek öğeleri koru.
+  - [x] **Kabul** — Erişim geri geldiğinde aynı seçim yeniden kullanılabiliyor. Gerçekten silinen öğeler ayıklanıyor ve ulaşılabilen dosyalar işleniyor.
 
 - [ ] **R03 · Hazırlık aşamasında iptale yanıt ver** · [Tarama](src/copy/walk.rs) · [Denetleyici](src/copy/controller.rs) · [Yapıştırma](src/cli/commands.rs)
   - [ ] Geniş klasör ağacında tarama ve dizin hazırlığı sırasında iptal isteğinden durmaya kadar geçen süreyi ölç.
@@ -243,6 +243,7 @@ Yeni kayıtları en üste ekle. Tarih veya commit, görev kimliği, doğrulama s
 
 | Tarih veya commit | Görev | Yapılan ve doğrulanan | Sonraki adım veya engel |
 | --- | --- | --- | --- |
+| 2026-12-27 | R02 | 207 test geçti. Silinen öğe kalıcı olarak ayıklandı. Erişim reddi ve kopmuş ağ paylaşımı hata kodlarıyla taklit edildi. Aynı seçim erişim geri gelince kullanılabildi. Erişilebilir öğeler kopyalandı. | R03 · Geniş bir ağaçta tarama ve dizin hazırlığı iptal sürelerini ölç. |
 | 2026-12-27 | R01 | 5 MiB aktarımın ilk parçasında ikinci seçim eklendi ve başka uygulamanın metin kopyalaması taklit edildi. Yapıştırma ve temizleme metni değiştirmedi. İkinci seçim yapıştırma sonrası kaldı. Yalıtılmış pano ile 174 test geçti. | R02 · Silinen ve geçici olarak erişilemeyen kaynakları ayır. |
 | 2026-12-27 | H01–H08 son kontrolleri | Windows x64 üzerinde biçim kontrolü ve iki Clippy denetimi geçti. Standart yapılandırmada 202, `microsoft-store` ile 170 test geçti. İkisinde de sadece `unc_copy_round_trip` atlandı. Bağımlılık uyarısı R09’da izleniyor. | R01 · Sistem panosunu sınamaya başla. H05 gerçek paylaşım testi ertelendi. Linux, macOS ve kurulu MSIX ile masaüstü doğrulaması yapılmadı. |
 | `5d0aa56` | H02 ve H06 ek kontrol | Alt klasör çakışmasında iptal testi önce dört öğeyi de iptal saydı. Düzeltmeden sonra hazır üst klasör tamamlanan bir öğe, kalan üç öğe iptal olarak sayıldı. 179 kitaplık, çakışma ve yapıştırma testi geçti. | Windows standart ve Microsoft Store denetimleri. |

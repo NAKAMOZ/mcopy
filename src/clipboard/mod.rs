@@ -232,6 +232,23 @@ pub fn try_target_is_inside_sources(
     target: &Path,
     sources: &[PathBuf],
 ) -> std::io::Result<bool> {
+    check_overlap(target, sources, |_| false)
+}
+
+pub fn paste_overlaps_sources(
+    target: &Path,
+    selection: &ClipboardState,
+) -> std::io::Result<bool> {
+    check_overlap(target, selection.items(), |path| {
+        selection.source_error(path).is_some()
+    })
+}
+
+fn check_overlap(
+    target: &Path,
+    sources: &[PathBuf],
+    unavailable: impl Fn(&Path) -> bool,
+) -> std::io::Result<bool> {
     let mut ancestor = std::path::absolute(target)?;
     let resolved = loop {
         match ancestor.canonicalize() {
@@ -254,6 +271,15 @@ pub fn try_target_is_inside_sources(
     let mut selected = Vec::with_capacity(sources.len());
     let mut outputs = std::collections::HashSet::new();
     for source in sources {
+        // A temporarily offline source has no output of its own. Protect
+        // its stored absolute location from other selected items.
+        if unavailable(source) {
+            if resolved.starts_with(source) {
+                return Ok(true);
+            }
+            selected.push(source.clone());
+            continue;
+        }
         // A single file or symlink is copied as a leaf, never traversed.
         let directory = source.symlink_metadata()?.is_dir();
         if !directory && sources.len() == 1 {

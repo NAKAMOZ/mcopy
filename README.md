@@ -202,8 +202,11 @@ only for interoperability. That split matters on Linux, where the X11/Wayland
 selection belongs to a live process and would vanish the moment the short-lived
 `copy` command exits.
 
-The session is validated every time it is read, so sources deleted since the copy
-are dropped automatically — and if none survive, the Paste entries hide.
+When a session is read, confirmed deletions are removed. A permission error or
+disconnected share keeps the selection available. Check `mcopy status` for
+unavailable sources. Paste processes the remaining files and reports the error.
+Restore access and retry the selection. Use Skip to avoid copying existing
+files again.
 
 Cancelled or incomplete pastes keep the selection for retry. Items added during
 a paste stay available even when that paste succeeds. If a transfer finishes but

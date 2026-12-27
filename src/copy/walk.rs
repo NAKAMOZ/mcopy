@@ -67,6 +67,20 @@ impl CopyItem {
         }
     }
 
+    pub fn source_failure(
+        src: &Path,
+        target: &Path,
+        kind: CopyErrorKind,
+        message: String,
+    ) -> Self {
+        Self::unreadable(
+            src.to_owned(),
+            target.join(src.file_name().unwrap_or_default()),
+            kind,
+            message,
+        )
+    }
+
     fn unreadable(
         src: PathBuf,
         dst: PathBuf,

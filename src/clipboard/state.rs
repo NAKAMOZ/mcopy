@@ -16,8 +16,10 @@
 //! This module owns all of it: one atomically-written file, validated on read,
 //! consumed only on success, and guarded by a real lock.
 
+use crate::CopyErrorKind;
 use crate::{log_debug, log_info, log_warn};
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::fs::{DirBuilder, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -77,6 +79,8 @@ pub enum ClipboardState {
     /// A validated set of sources is ready to paste.
     Copied {
         items: Vec<PathBuf>,
+        // Probe failures are transient and never serialized.
+        unavailable: HashMap<PathBuf, CopyErrorKind>,
         created: SystemTime,
         session: SessionId,
     },
@@ -87,6 +91,13 @@ impl ClipboardState {
         match self {
             Self::Empty => &[],
             Self::Copied { items, .. } => items,
+        }
+    }
+
+    pub fn source_error(&self, path: &Path) -> Option<CopyErrorKind> {
+        match self {
+            Self::Copied { unavailable, .. } => unavailable.get(path).copied(),
+            Self::Empty => None,
         }
     }
 
@@ -215,39 +226,52 @@ impl ClipboardStore {
     }
 
     fn load_inner(&self, can_clear_under_lock: bool) -> ClipboardState {
+        self.load_with_probe(can_clear_under_lock, probe_source)
+    }
+
+    fn load_with_probe(
+        &self,
+        can_clear_under_lock: bool,
+        probe: impl Fn(&Path) -> std::io::Result<()>,
+    ) -> ClipboardState {
         let Ok(raw) = std::fs::read_to_string(self.payload_path()) else {
             return ClipboardState::Empty;
         };
 
-        let Some(record) = PayloadRecord::parse(&raw) else {
+        let Some(mut record) = PayloadRecord::parse(&raw) else {
             log_warn!("clipboard payload was unreadable; discarding it");
-            self.discard_if_unchanged(&raw, can_clear_under_lock);
+            self.prune_if_unchanged(&raw, can_clear_under_lock, None);
             return ClipboardState::Empty;
         };
 
         let total = record.items.len();
-        let items: Vec<PathBuf> = record
-            .items
-            .into_iter()
-            .filter(|path| path.exists())
-            .collect();
-
-        if items.len() != total {
-            log_warn!(
-                "{} of {total} copied sources no longer exist",
-                total - items.len()
-            );
+        let mut unavailable = HashMap::new();
+        record.items.retain(|path| match probe(path) {
+            Ok(()) => true,
+            Err(error) => {
+                let kind = CopyErrorKind::classify(&error);
+                if kind == CopyErrorKind::NotFound {
+                    return false;
+                }
+                log_warn!(
+                    "keeping unavailable source {}: {error}",
+                    path.display()
+                );
+                unavailable.insert(path.clone(), kind);
+                true
+            },
+        });
+        if record.items.len() != total {
+            // Drop confirmed deletions from mixed records, too. A later
+            // successful consume must not leave a stale menu entry behind.
+            self.prune_if_unchanged(&raw, can_clear_under_lock, Some(&record));
         }
-
-        if items.is_empty() {
-            // Every source is gone: there is nothing to paste, and leaving the
-            // file behind would keep the Paste verb visible for nothing.
-            self.discard_if_unchanged(&raw, can_clear_under_lock);
+        if record.items.is_empty() {
             return ClipboardState::Empty;
         }
-
         ClipboardState::Copied {
-            items,
+            items: record.items,
+            unavailable,
             created: record.created,
             session: record.session,
         }
@@ -326,6 +350,7 @@ impl ClipboardStore {
         log_debug!("stored {} copied item(s)", items.len());
         Ok(ClipboardState::Copied {
             items,
+            unavailable: HashMap::new(),
             created,
             session,
         })
@@ -392,7 +417,12 @@ impl ClipboardStore {
 
     // An unlocked reader might have observed an obsolete record. Never
     // discard a selection written between that read and acquiring the lock.
-    fn discard_if_unchanged(&self, raw: &str, acquire_lock: bool) {
+    fn prune_if_unchanged(
+        &self,
+        raw: &str,
+        acquire_lock: bool,
+        remaining: Option<&PayloadRecord>,
+    ) {
         let _lock = if acquire_lock {
             match self.try_lock_state() {
                 Ok(Some(lock)) => Some(lock),
@@ -406,7 +436,13 @@ impl ClipboardStore {
         {
             return;
         }
-        if let Err(error) = self.clear_unlocked() {
+        let result = match remaining {
+            Some(record) if !record.items.is_empty() => {
+                record.render().and_then(|text| self.write_atomic(&text))
+            },
+            _ => self.clear_unlocked(),
+        };
+        if let Err(error) = result {
             log_warn!("{error}");
         }
     }
@@ -527,6 +563,26 @@ impl ClipboardStore {
             }
         }
         Ok(Some(PasteLock { _file: file }))
+    }
+}
+
+fn probe_source(path: &Path) -> std::io::Result<()> {
+    match path.symlink_metadata() {
+        Ok(_) => Ok(()),
+        // A missing mapped drive or UNC root is not evidence of deletion.
+        #[cfg(windows)]
+        Err(error)
+            if error.kind() == std::io::ErrorKind::NotFound
+                && path.is_absolute() =>
+        {
+            let root =
+                path.ancestors().last().expect("absolute path has a root");
+            if root.symlink_metadata().is_err() {
+                return Err(std::io::ErrorKind::NotConnected.into());
+            }
+            Err(error)
+        },
+        Err(error) => Err(error),
     }
 }
 
@@ -789,7 +845,7 @@ mod tests {
         let stale = "invalid record";
         std::fs::write(store.payload_path(), stale).unwrap();
         let fresh = store.store(&[make_file(&fixture, "new")]).unwrap();
-        store.discard_if_unchanged(stale, true);
+        store.prune_if_unchanged(stale, true, None);
         assert_eq!(store.load(), fresh);
     }
 
@@ -861,6 +917,54 @@ mod tests {
         std::fs::remove_file(&removed).unwrap();
 
         assert_eq!(fixture.store.load().items(), &[kept]);
+    }
+
+    #[test]
+    fn access_denied_is_retryable_even_when_it_is_the_only_source() {
+        let fixture = fixture();
+        let path = make_file(&fixture, "private");
+        let state = fixture.store.store(std::slice::from_ref(&path)).unwrap();
+        let denied = fixture.store.load_with_probe(true, |_| {
+            Err(std::io::ErrorKind::PermissionDenied.into())
+        });
+        assert_eq!(denied.items(), state.items());
+        assert_eq!(
+            denied.source_error(&path),
+            Some(CopyErrorKind::PermissionDenied)
+        );
+        assert_eq!(fixture.store.load(), state);
+    }
+
+    #[test]
+    fn disconnected_share_survives_pruning_and_recovers_in_the_same_session() {
+        let fixture = fixture();
+        let online = make_file(&fixture, "online");
+        let offline = make_file(&fixture, "remote");
+        let deleted = make_file(&fixture, "gone");
+        let state = fixture
+            .store
+            .store(&[online.clone(), offline.clone(), deleted.clone()])
+            .unwrap();
+        std::fs::remove_file(&deleted).unwrap();
+        let probed = fixture.store.load_with_probe(true, |path| {
+            if path == offline {
+                #[cfg(windows)]
+                return Err(std::io::Error::from_raw_os_error(53));
+                #[cfg(not(windows))]
+                return Err(std::io::ErrorKind::NetworkUnreachable.into());
+            }
+            probe_source(path)
+        });
+        assert_eq!(
+            probed.source_error(&offline),
+            Some(CopyErrorKind::Unavailable)
+        );
+        assert_eq!(probed.items(), &[online.clone(), offline.clone()]);
+        std::fs::write(&deleted, b"different file").unwrap();
+        let recovered = fixture.store.load();
+        assert_eq!(recovered.session(), state.session());
+        assert_eq!(recovered.items(), &[online, offline.clone()]);
+        assert_eq!(recovered.source_error(&offline), None);
     }
 
     #[test]
@@ -944,6 +1048,7 @@ mod tests {
     fn a_future_timestamp_closes_the_session_instead_of_underflowing() {
         let state = ClipboardState::Copied {
             items: vec![PathBuf::from("/tmp/x")],
+            unavailable: HashMap::new(),
             created: SystemTime::now() + Duration::from_secs(3600),
             session: SessionId::new(),
         };

@@ -129,10 +129,9 @@ pub async fn copy_files_with_options(
     stream::iter(items.into_iter().map(|mut item| {
         let blocked = plan.route(
             &mut item.dst,
-            matches!(
-                item.kind,
-                CopyItemKind::Directory | CopyItemKind::Unreadable { .. }
-            ),
+            // A separate inaccessible source may have the same basename
+            // as a skipped directory. It must still prevent consumption.
+            matches!(item.kind, CopyItemKind::Directory),
         );
         let callback = callback.as_ref().map(|cb| cb as &ProgressCallback);
         let items_processed = items_processed.clone();

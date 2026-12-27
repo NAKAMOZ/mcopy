@@ -23,6 +23,8 @@ pub enum CopyErrorKind {
     Other,
     /// The source disappeared between planning and copying.
     NotFound,
+    /// A remote share or device is temporarily unreachable.
+    Unavailable,
     /// The destination filesystem is mounted read-only.
     ReadOnly,
     /// The volume ran out of space.
@@ -34,7 +36,20 @@ pub enum CopyErrorKind {
 impl CopyErrorKind {
     /// Map an I/O failure onto a user-facing cause.
     pub fn classify(error: &io::Error) -> Self {
+        // Windows can report a disconnected share as NotFound.
+        #[cfg(windows)]
+        if matches!(
+            error.raw_os_error(),
+            Some(21 | 53 | 64 | 67 | 1203 | 1231 | 1232 | 2250)
+        ) {
+            return Self::Unavailable;
+        }
         match error.kind() {
+            io::ErrorKind::NetworkUnreachable
+            | io::ErrorKind::HostUnreachable
+            | io::ErrorKind::NetworkDown
+            | io::ErrorKind::NotConnected
+            | io::ErrorKind::TimedOut => Self::Unavailable,
             io::ErrorKind::PermissionDenied => Self::PermissionDenied,
             io::ErrorKind::NotFound => Self::NotFound,
             io::ErrorKind::ReadOnlyFilesystem => Self::ReadOnly,
@@ -59,6 +74,7 @@ impl CopyErrorKind {
         match self {
             Self::PermissionDenied => "permission denied",
             Self::NotFound => "source no longer exists",
+            Self::Unavailable => "drive or network share unavailable",
             Self::ReadOnly => "destination is read-only",
             Self::NoSpace => "not enough free space",
             Self::Other => "see the mcopy log for details",
@@ -72,15 +88,18 @@ impl CopyErrorKind {
     /// in System Settings rather than in `chmod`, so it is worth naming.
     pub fn hint(self) -> Option<&'static str> {
         match self {
+            Self::Unavailable => {
+                Some("Reconnect the drive or network share and retry.")
+            },
             Self::PermissionDenied if cfg!(target_os = "macos") => Some(
                 "Grant mcopy Full Disk Access in System Settings > Privacy & Security.",
             ),
             Self::PermissionDenied if cfg!(target_os = "windows") => Some(
-                "Check that the destination is not managed by Controlled Folder Access.",
+                "Check source and destination permissions and Controlled Folder Access.",
             ),
-            Self::PermissionDenied => Some(
-                "Check the ownership and mode of the destination directory.",
-            ),
+            Self::PermissionDenied => {
+                Some("Check source and destination permissions.")
+            },
             Self::NoSpace => Some("Free up space on the destination volume."),
             Self::ReadOnly => Some("Remount the destination as writable."),
             Self::NotFound | Self::Other => None,
@@ -185,6 +204,7 @@ mod tests {
         for kind in [
             CopyErrorKind::Other,
             CopyErrorKind::NotFound,
+            CopyErrorKind::Unavailable,
             CopyErrorKind::ReadOnly,
             CopyErrorKind::NoSpace,
             CopyErrorKind::PermissionDenied,

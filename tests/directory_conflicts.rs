@@ -165,6 +165,30 @@ async fn library_creates_missing_destination_for_a_tree() {
 }
 
 #[tokio::test]
+async fn skipped_folder_cannot_hide_an_unavailable_selection() {
+    let root = tempfile::tempdir().unwrap();
+    let (src, dst) = setup(root.path(), true);
+    let mut items = collect_files(&src.join("nested"), &dst).await.unwrap();
+    items.push(mcopy::CopyItem::source_failure(
+        &root.path().join("offline/nested"),
+        &dst,
+        mcopy::CopyErrorKind::Unavailable,
+        "offline".into(),
+    ));
+    let summary = copy_files_with_options(
+        items,
+        2,
+        None,
+        None,
+        ConflictResolver::new(ConflictPolicy::Skip),
+    )
+    .await
+    .unwrap();
+    assert_eq!((summary.skipped, summary.failed), (2, 1));
+    assert!(!summary.succeeded());
+}
+
+#[tokio::test]
 async fn blocked_folder_does_not_block_a_separate_file_of_the_same_name() {
     let root = tempfile::tempdir().unwrap();
     let (src, dst) = setup(root.path(), true);
