@@ -66,8 +66,7 @@ SolidCompression=yes
 WizardStyle=modern
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
-; The installer is not code-signed; see the release notes for the SmartScreen
-; warning users will see.
+; The packaging script signs the compiled installer when a signer is configured.
 CloseApplications=yes
 RestartApplications=no
 
@@ -75,7 +74,14 @@ RestartApplications=no
 Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Files]
+#ifdef ModernExplorer
+Source: "..\..\target\explorer\{#AppExeName}"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\..\target\explorer\mcopyExplorer.dll"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\..\target\explorer\Logo.png"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\..\target\explorer\mcopy.msix"; DestDir: "{app}"; Flags: ignoreversion
+#else
 Source: "..\..\target\release\{#AppExeName}"; DestDir: "{app}"; Flags: ignoreversion
+#endif
 Source: "..\..\README.md";                    DestDir: "{app}"; Flags: ignoreversion
 Source: "..\..\LICENSE";                      DestDir: "{app}"; Flags: ignoreversion
 Source: "..\..\CHANGELOG.md";                 DestDir: "{app}"; Flags: ignoreversion

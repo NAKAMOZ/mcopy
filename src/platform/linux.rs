@@ -176,9 +176,7 @@ fn install_nautilus_copy_script(
         "#!/bin/sh\n\
          # mcopy - copy the selected files and folders\n\
          set -eu\n\
-         for arg in \"$@\"; do\n\
-         \t{exe} copy --append \"$arg\"\n\
-         done\n",
+         {exe} copy --append --shell -- \"$@\"\n",
         exe = quote_posix(exe_path)
     );
 
@@ -251,7 +249,7 @@ fn write_dolphin_service(
          [Desktop Action mcopy_copy]\n\
          Name={copy_name}\n\
          Icon=edit-copy\n\
-         Exec={exe} copy --append %F\n",
+         Exec={exe} copy --append --shell -- %F\n",
         copy_name = escape_desktop_value("Copy with mcopy"),
     );
 

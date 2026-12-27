@@ -367,7 +367,7 @@ fn workflow_command(exe_path: &str, action: &str) -> anyhow::Result<String> {
         // `--append` matches the other platforms: Finder passes the whole
         // selection at once, and appending keeps a multi-item selection in one
         // copy session.
-        "copy" => Ok(format!("{exe} copy --append \"$@\"")),
+        "copy" => Ok(format!("{exe} copy --append --shell -- \"$@\"")),
         // Paste targets a single directory; running once per selected item
         // would consume the clipboard on the first folder and fail on the rest.
         "paste" => {

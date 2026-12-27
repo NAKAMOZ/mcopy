@@ -10,6 +10,10 @@
 # Windows / MSVC debug symbols
 *.pdb
 
+# Never commit private signing keys
+*.pfx
+*.p12
+
 # cargo-mutants output
 **/mutants.out*/
 

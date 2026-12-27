@@ -176,7 +176,7 @@ fn is_same_existing_path(src: &Path, dst: &Path) -> bool {
 }
 
 /// Build a non-colliding sibling name (`file - Copy.ext`, `file - Copy (2).ext`).
-fn unique_copy_destination(path: &Path, is_dir: bool) -> PathBuf {
+pub fn unique_copy_destination(path: &Path, is_dir: bool) -> PathBuf {
     let parent = path.parent().unwrap_or_else(|| Path::new(""));
     let file_name = path
         .file_name()

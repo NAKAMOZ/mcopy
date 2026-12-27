@@ -2,8 +2,10 @@ mod state;
 
 pub use state::CopyProgress;
 use state::CopyProgressSnapshot;
+pub(crate) use state::format_bytes;
 
 use crate::CopyController;
+use crate::copy::ConflictReceiver;
 use crate::ui::assets::register_fonts;
 use crate::ui::shutdown::{
     self, ShutdownRequest, quit_when_last_window_closes,
@@ -441,10 +443,38 @@ pub(crate) fn progress_window_options(bounds: Bounds<Pixels>) -> WindowOptions {
 pub fn show_progress_window(
     progress: CopyProgress,
     controller: CopyController,
+    conflict_rx: Option<ConflictReceiver>,
 ) {
     Application::new().run(move |cx| {
         register_fonts(cx);
         quit_when_last_window_closes(cx);
+
+        if let Some(mut rx) = conflict_rx {
+            let control = controller.clone();
+            cx.spawn(async move |cx| {
+                while let Some(request) = rx.recv().await {
+                    if control.is_cancelled() {
+                        break;
+                    }
+                    let opened = cx.update(|cx| crate::ui::conflict::open_conflict_window(request, cx));
+                    let Ok(Ok((handle, closed))) = opened else {
+                        crate::log_error!("Could not open the conflict dialog");
+                        control.cancel();
+                        break;
+                    };
+                    // Only one prompt can be outstanding. Close it immediately
+                    // when the progress window cancels the operation.
+                    tokio::select! {
+                        _ = closed => {},
+                        _ = control.cancelled() => {
+                            let _ = handle.update(cx, |_, window, _| shutdown::close(window));
+                            break;
+                        }
+                    }
+                }
+            })
+            .detach();
+        }
 
         let bounds = Bounds::centered(
             None,

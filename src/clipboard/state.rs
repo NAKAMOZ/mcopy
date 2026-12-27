@@ -144,6 +144,9 @@ impl Default for ClipboardStore {
 
 impl ClipboardStore {
     pub fn new() -> Self {
+        #[cfg(mcopy_store)]
+        let dir = crate::platform::store::data_dir();
+        #[cfg(not(mcopy_store))]
         let dir = dirs::runtime_dir()
             .or_else(dirs::data_local_dir)
             .map(|base| base.join("mcopy"))
@@ -456,12 +459,20 @@ impl ClipboardStore {
     /// Returns `None` when another paste already holds it. Prevents two
     /// right-click Paste invocations from racing into the same destination.
     pub fn try_lock_paste(&self) -> Option<PasteLock> {
-        let path = self.lock_path();
+        self.try_lock(self.lock_path()).ok().flatten()
+    }
 
+    /// Classic Explorer invokes one process per item. Share one error window
+    /// across that selection, independently of any paste in progress.
+    pub fn try_lock_copy_notice(&self) -> std::io::Result<Option<PasteLock>> {
+        self.try_lock(self.dir.join("copy-notice.lock"))
+    }
+
+    fn try_lock(&self, path: PathBuf) -> std::io::Result<Option<PasteLock>> {
         if let Some(age) = lock_age(&path)
             && age > LOCK_STALE_AFTER
         {
-            log_warn!("reclaiming a stale paste lock");
+            log_warn!("reclaiming stale lock {}", path.display());
             let _ = std::fs::remove_file(&path);
         }
 
@@ -475,12 +486,12 @@ impl ClipboardStore {
         match options.open(&path) {
             Ok(mut file) => {
                 let _ = write!(file, "{}", std::process::id());
-                Some(PasteLock { path })
+                Ok(Some(PasteLock { path }))
             },
-            Err(error) => {
-                log_debug!("paste lock is held: {error}");
-                None
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                Ok(None)
             },
+            Err(error) => Err(error),
         }
     }
 }

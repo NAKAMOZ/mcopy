@@ -8,6 +8,12 @@
 
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
+    println!("cargo:rustc-check-cfg=cfg(mcopy_store)");
+    if cfg!(feature = "microsoft-store")
+        && std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows")
+    {
+        println!("cargo:rustc-cfg=mcopy_store");
+    }
 
     #[cfg(windows)]
     windows::embed_resources();

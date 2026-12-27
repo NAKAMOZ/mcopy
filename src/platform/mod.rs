@@ -16,7 +16,9 @@ use std::path::Path;
 mod linux;
 #[cfg(target_os = "macos")]
 mod macos;
-#[cfg(target_os = "windows")]
+#[cfg(mcopy_store)]
+pub(crate) mod store;
+#[cfg(all(windows, not(mcopy_store)))]
 mod windows;
 
 /// Context-menu integration for one operating system.
@@ -87,9 +89,11 @@ pub use Unsupported as Platform;
 pub use linux::LinuxMenu as Platform;
 #[cfg(target_os = "macos")]
 pub use macos::MacosMenu as Platform;
-#[cfg(target_os = "windows")]
+#[cfg(mcopy_store)]
+pub use store::StoreMenu as Platform;
+#[cfg(all(windows, not(mcopy_store)))]
 pub use windows::WindowsMenu as Platform;
-#[cfg(target_os = "windows")]
+#[cfg(all(windows, not(mcopy_store)))]
 pub use windows::{legacy_hklm_entries_present, uninstall_all_users};
 
 /// Resolve the user's home directory via `dirs` (consistent across platforms).

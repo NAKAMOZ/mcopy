@@ -45,24 +45,23 @@ disappears again as soon as the paste completes.
 
 ## Install
 
-Download the artifact for your platform from the
-[latest release](https://github.com/NAKAMOZ/mcopy/releases) and run it. **Once
-installation finishes, the downloaded file is no longer needed** — you can delete
-it, eject the disk image, or remove the package file, and mcopy will keep
-working.
+Windows distribution and updates use Microsoft Store. For macOS and Linux,
+download the appropriate package from [GitHub Releases](https://github.com/NAKAMOZ/mcopy/releases).
 
-### Windows
+### Windows 11 x64
 
-Run `mcopy-setup-<version>-x86_64.exe`.
+Once the product is published in your region, install from
+[Microsoft Store](https://apps.microsoft.com/detail/9PNT1QPQSQBJ) or use WinGet.
 
-Installs per-user into `%LOCALAPPDATA%\Programs\mcopy`, adds a Start menu entry,
-and registers itself in **Settings ▸ Apps** for normal removal. **No
-administrator rights are required at any point.** The installer registers the
-right-click entries for you — untick that task during setup if you would rather
-it did not, and use `mcopy shell-install` later if you change your mind.
+```powershell
+winget install --id 9PNT1QPQSQBJ --source msstore --exact
+```
 
-The installer is unsigned, so SmartScreen will warn on first run. Choose
-*More info ▸ Run anyway*.
+Windows registers **Copy with mcopy**, **Paste with mcopy** and the
+`mcopy.exe` execution alias. Explorer may group the commands under mcopy.
+Uninstall from **Settings → Apps**. If you already have the standalone
+installer version, uninstall it before switching to avoid duplicate commands.
+See the [Store privacy notice](docs/PRIVACY.md).
 
 ### macOS
 
@@ -128,16 +127,26 @@ minimize it and come back to it during a long copy.
 When the copy finishes cleanly the window closes itself. If any items failed it
 stays open and names the reason.
 
+When another folder contains a file with the same name, Paste offers
+**Replace**, **Skip** and **Keep Both**. Keep Both creates `report - Copy.txt`,
+then `report - Copy (2).txt`, and so on. Closing the prompt skips that item.
+**Apply to all remaining conflicts** lasts for this paste only. Existing folders
+merge and conflicts are resolved for the files inside. Pasting back into the
+source folder still creates a new sibling automatically.
+
+A failed **Copy with mcopy** opens an error window. Concurrent selections
+share that window. Terminal `mcopy copy` reports errors without opening it.
+
 ## Commands
 
 mcopy is usable from a terminal as well as from the file manager.
 
 | Command | Purpose |
 | --- | --- |
-| `mcopy` | Register the file-manager entries, check for updates, exit |
-| `mcopy shell-install` | Register the file-manager entries for the current user |
-| `mcopy shell-uninstall` | Remove them |
-| `mcopy shell-uninstall --all-users` | Also remove machine-wide entries left by 0.2 (Windows; needs admin) |
+| `mcopy` | Show Explorer instructions on Store builds, register menus and check for updates on standalone builds |
+| `mcopy shell-install` | Register the file-manager entries for the current user (standalone) |
+| `mcopy shell-uninstall` | Remove them (standalone) |
+| `mcopy shell-uninstall --all-users` | Remove machine-wide entries left by 0.2 (standalone Windows, needs admin) |
 | `mcopy copy <paths…>` | Copy paths into the mcopy clipboard |
 | `mcopy copy --append <paths…>` | Add to the current copy session |
 | `mcopy paste <target>` | Paste the copied items into `target` |
@@ -145,12 +154,21 @@ mcopy is usable from a terminal as well as from the file manager.
 | `mcopy clear` | Forget the copied items |
 | `mcopy <src> <dst>` | Direct terminal copy with progress bars |
 
-`install` and `uninstall` remain as aliases for `shell-install` and
-`shell-uninstall`.
+The Store build omits manual shell commands. On standalone builds, `install`
+and `uninstall` remain aliases for `shell-install` and `shell-uninstall`.
 
 Copy/paste options: `-j/--concurrency <n>` to override the worker count (for both
 `paste` and direct terminal copy), and `--no-progress` to suppress the terminal
 progress bars.
+
+Use `--on-conflict overwrite`, `--on-conflict skip` or `--on-conflict rename`
+on either copy path. The graphical paste defaults to `ask`. Direct terminal
+copies keep the previous overwrite default.
+
+```console
+mcopy paste Downloads --on-conflict rename
+mcopy photos backup --on-conflict skip --no-progress
+```
 
 ## How It Works
 
@@ -185,27 +203,25 @@ Default is CPU cores × 2, clamped to between 4 and 32.
 
 ### Updates
 
-Launching `mcopy` on its own checks GitHub for a newer release, at most once a
-day. The copy and paste commands never check — they are invoked once per item by
-the file manager and must not wait on the network.
+**Windows Store installations**, including those installed through WinGet's
+`msstore` source, receive updates through Microsoft Store. Automatic updates
+follow your Store settings and device policy. You can also check for updates
+in the Store. The Store build excludes the GitHub updater.
 
-If there is a new version, mcopy asks before doing anything. Accepting downloads
-the artifact for your platform and verifies it against the release's
-`SHA256SUMS` before running it; a download that does not match is deleted and
-nothing is installed. From there Windows and macOS hand off to their own
-installers, and the AppImage is replaced in place and used from the next launch.
-
-A tarball install spreads files across a prefix rather than being one file to
-swap, so it is pointed at the releases page instead.
+**macOS, Linux and optional standalone Windows builds** check GitHub at most
+once a day on a bare launch. Copy and paste skip this check. If you accept an
+update, mcopy verifies the download against the release's `SHA256SUMS` before
+running an installer or replacing an AppImage. Tarball installs link to the
+release page.
 
 ## Permissions
 
 **mcopy never requires administrator or root rights for normal operation.**
 
-Shell integration is per-user everywhere: `HKEY_CURRENT_USER\Software\Classes` on
-Windows, `~/Library/Services` on macOS, and `~/.local/share` on Linux. The one
-exception is `shell-uninstall --all-users`, which exists purely to clean up the
-machine-wide entries that mcopy 0.2 created and which does need elevation.
+The Store package declares per-user Explorer commands. Standalone builds
+use `HKEY_CURRENT_USER\Software\Classes` on Windows, `~/Library/Services` on
+macOS and `~/.local/share` on Linux. Removing old machine-wide Windows entries
+with the standalone `shell-uninstall --all-users` command requires elevation.
 
 If a copy hits a permission problem, the progress window names it and suggests a
 next step, rather than reporting an anonymous failure count. On macOS a denial in
@@ -218,7 +234,8 @@ mcopy writes a log to:
 
 | Platform | Location |
 | --- | --- |
-| Windows | `%LOCALAPPDATA%\mcopy\logs\mcopy.log` |
+| Windows (Store) | `%LOCALAPPDATA%\Packages\NevzatELKKANAT.mcopy_c50wd2bnj9knr\LocalState\mcopy\logs\mcopy.log` |
+| Windows (standalone) | `%LOCALAPPDATA%\mcopy\logs\mcopy.log` |
 | macOS | `~/Library/Logs/mcopy/mcopy.log` |
 | Linux | `$XDG_STATE_HOME/mcopy/mcopy.log` (usually `~/.local/state`) |
 
@@ -245,7 +262,8 @@ src/
 ├── platform/
 │   ├── mod.rs           the ContextMenu trait — the single #[cfg] seam
 │   ├── location.rs      is this executable somewhere durable?
-│   ├── windows.rs       Explorer verbs (HKCU)
+│   ├── windows.rs       Classic Explorer verbs and sparse MSIX deployment
+│   ├── store.rs         Microsoft Store package data and menu state
 │   ├── macos.rs         Finder Services
 │   └── linux.rs         Nautilus scripts and Dolphin service menus
 ├── ui/
@@ -269,9 +287,7 @@ place in `platform/mod.rs`. Nothing else in the codebase branches on the OS.
 
 ### Project identity
 
-Every installer, package and registry manifest has to agree on who publishes
-mcopy and what it is called. Those values are declared once and read by
-everything else:
+Packaging uses the following identity information.
 
 | Value | Declared in |
 | --- | --- |
@@ -279,13 +295,12 @@ everything else:
 | Publisher `NAKAMOZ` | `mcopy::APP_PUBLISHER` |
 | Copyright | `mcopy::APP_COPYRIGHT` |
 | Version, description, homepage, license, author | `Cargo.toml` `[package]` |
+| Store name and publisher | `packaging/windows/store/AppxManifest.xml` |
+| Store product ID, family and SID | `packaging/windows/store/Product.json` |
 
-`scripts/identity.sh` and `scripts/Identity.ps1` parse those two files, and every
-packaging script sources one of them. `build.rs` carries its own copy of the
-publisher and copyright (a build script cannot depend on the crate it builds) and
-exports what it embedded, which a unit test in `src/lib.rs` asserts against the
-constants — so the shipped binary's File Properties can never disagree with the
-AppImage, the `.pkg` or the winget manifest.
+The standalone packaging helpers read the repository metadata. For Store
+submissions, the reserved Partner Center product determines the Windows
+package name and publisher. The build checks the package family and SID.
 
 The app id is load-bearing rather than decorative. It is simultaneously the macOS
 `CFBundleIdentifier` and installer package id, the Wayland/X11 `app_id`, the
@@ -295,21 +310,11 @@ application a software centre cannot attribute.
 
 ## Publishing to package registries
 
-The release workflow produces the installers; the registry manifests are
-generated next to them so their checksums always match the artifact being
-described.
-
-**Winget** — after publishing the GitHub release:
-
-```powershell
-.\scripts\package-windows.ps1        # produces dist\mcopy-setup-<version>-x86_64.exe
-.\scripts\package-winget.ps1         # produces dist\winget\manifests\...
-winget validate --manifest dist\winget\manifests\n\NAKAMOZ\mcopy\<version>
-```
-
-Copy that directory into a fork of
-[microsoft/winget-pkgs](https://github.com/microsoft/winget-pkgs) and open a pull
-request. The `InstallerUrl` must already resolve, so publish the release first.
+**Microsoft Store and WinGet** use the same Windows package. Follow the
+[Partner Center checklist](docs/MICROSOFT-STORE.md) for each submission.
+WinGet's `msstore` source uses the Store ID directly. The separate
+`package-winget.ps1` script is only for an optional standalone installer
+published to the community repository.
 
 **Homebrew** — `scripts/package-macos.sh` writes `dist/mcopy.rb` alongside the
 disk image, with that image's SHA256 already filled in:
@@ -384,11 +389,16 @@ Not worth it as a routine pre-push check: act only emulates the Linux runners,
 gets no `Swatinem/rust-cache`, and reinstalls the apt build dependencies and
 recompiles gpui from scratch each run.
 
-Packaging:
+For Windows 11 x64, install Visual C++ build tools and the Windows SDK
+10.0.22621 or newer. Build the Store submission with PowerShell.
 
 ```powershell
-.\scripts\package-windows.ps1        # needs: choco install innosetup
+.\scripts\package-store.ps1
 ```
+
+See [Microsoft Store publishing](docs/MICROSOFT-STORE.md) for the full MSIX,
+validation and versioning. [Standalone signing](docs/WINDOWS-SIGNING.md)
+covers local Inno Setup builds and optional standalone releases.
 
 ```bash
 ./scripts/package-macos.sh           # macOS only; uses built-in tools
@@ -410,12 +420,16 @@ Bump `version` in `Cargo.toml`, add a `CHANGELOG.md` section for it, commit, the
 scripts/release.sh                   # or --dry-run to preview
 ```
 
-Pushing the tag triggers GitHub Actions to run the test suite on all three
-platforms, build the installers, and publish the release using the changelog
-section as the release notes.
+Tag builds run the test suite, prepare the Windows submission and publish
+the macOS and Linux installers on GitHub. Complete the Windows release in
+[Partner Center](docs/MICROSOFT-STORE.md) using the `partner-center-msix`
+workflow artifact.
 
 ## Upgrading from 0.2
 
+- **Windows Store migration.** Remove old standalone menu entries and the old
+  installer before installing from Microsoft Store. The next two steps describe
+  the standalone installer only.
 - **Run the new installer.** 0.3 refuses to register menu entries while running
   from a download folder, disk image, temporary directory or build directory,
   because those entries break as soon as the location disappears.
@@ -442,9 +456,10 @@ section as the release notes.
 ## Troubleshooting
 
 **The right-click menu does not appear.**
-Make sure mcopy is installed rather than being run from your downloads folder —
-launching it will say so if it is not. Otherwise run `mcopy shell-install`. On
-Windows, entries appear under *Show more options*.
+For the Store build, check `Get-AppxPackage -Name NevzatELKKANAT.mcopy`,
+restart File Explorer, and check the mcopy group. Windows registers these
+commands during installation. On standalone builds, run `mcopy shell-install`
+from the installed directory and check *Show more options*.
 
 **The Paste entry is missing.**
 That is deliberate: it only appears after a successful copy. Run `mcopy status`
@@ -452,7 +467,8 @@ to see what is currently copied. It also hides if the copied sources have since
 been deleted.
 
 **The menu opens an older build.**
-Run `mcopy shell-uninstall`, then install the current version and launch it once.
+Remove any old standalone Windows installation before installing the Store version.
+For other builds, run `mcopy shell-uninstall`, then install the current version.
 
 **Items failed during a copy.**
 The progress window names the cause and stays open so you can read it. The log
@@ -468,14 +484,13 @@ The build is unsigned. Right-click the app and choose Open, or run
 
 ## Limitations
 
-- Installers are not code-signed or notarized. Windows SmartScreen and macOS
-  Gatekeeper will warn on first launch.
+- Unsigned standalone Windows builds can trigger a SmartScreen warning. macOS builds
+  are unsigned and unnotarized.
 - **macOS keeps the Paste service permanently listed.** `NSServices` visibility
   is static, and toggling it would mean rewriting the workflow bundle and
   restarting the pasteboard server on every copy. Pasting with nothing copied
   shows an explanation instead.
-- On Windows 11 the entries appear under *Show more options*, not the top-level
-  menu. Top-level placement requires an MSIX-packaged `IExplorerCommand`.
+- The drive context menu command requires Windows 11 22H2 or later.
 - **Thunar is not supported.**
 - Nautilus 43+ de-emphasizes `~/.local/share/nautilus/scripts`. The entries work
   but are less discoverable than a native extension would be.

@@ -1,0 +1,26 @@
+#include <winver.h>
+#include "version.h"
+
+VS_VERSION_INFO VERSIONINFO
+FILEVERSION MCOPY_NUMERIC_VERSION
+PRODUCTVERSION MCOPY_NUMERIC_VERSION
+FILEOS VOS_NT_WINDOWS32
+FILETYPE VFT_DLL
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904B0"
+        BEGIN
+            VALUE "CompanyName", "NAKAMOZ"
+            VALUE "ProductName", "mcopy"
+            VALUE "FileDescription", "mcopy Explorer commands"
+            VALUE "OriginalFilename", "mcopyExplorer.dll"
+            VALUE "ProductVersion", MCOPY_VERSION
+            VALUE "FileVersion", MCOPY_VERSION
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x409, 1200
+    END
+END

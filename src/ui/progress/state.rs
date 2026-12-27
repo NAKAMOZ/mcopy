@@ -35,10 +35,12 @@ struct CopyProgressShared {
 
 struct CopyProgressInner {
     completed_files: AtomicUsize,
+    skipped_files: AtomicUsize,
     failed_files: AtomicUsize,
     active_files: AtomicUsize,
     total_files: AtomicUsize,
     copied_bytes: AtomicU64,
+    skipped_bytes: AtomicU64,
     total_bytes: AtomicU64,
     shared: Mutex<CopyProgressShared>,
     /// Wakes the UI refresh loop when the state actually changes, replacing the
@@ -71,6 +73,7 @@ fn saturating_dec(counter: &AtomicUsize) {
 pub(crate) struct CopyProgressSnapshot {
     pub current_file: String,
     pub completed_files: usize,
+    pub skipped_files: usize,
     pub failed_files: usize,
     pub active_files: usize,
     pub total_files: usize,
@@ -96,10 +99,12 @@ impl CopyProgress {
         Self {
             inner: Arc::new(CopyProgressInner {
                 completed_files: AtomicUsize::new(0),
+                skipped_files: AtomicUsize::new(0),
                 failed_files: AtomicUsize::new(0),
                 active_files: AtomicUsize::new(0),
                 total_files: AtomicUsize::new(total_files),
                 copied_bytes: AtomicU64::new(0),
+                skipped_bytes: AtomicU64::new(0),
                 total_bytes: AtomicU64::new(total_bytes),
                 shared: Mutex::new(CopyProgressShared {
                     current_file: String::new(),
@@ -201,6 +206,13 @@ impl CopyProgress {
                         .fetch_add(update.file_bytes, Ordering::Relaxed);
                 }
             },
+            ProgressPhase::Skipped => {
+                saturating_dec(&self.inner.active_files);
+                self.inner.skipped_files.fetch_add(1, Ordering::Relaxed);
+                self.inner
+                    .skipped_bytes
+                    .fetch_add(update.file_bytes, Ordering::Relaxed);
+            },
             ProgressPhase::Failed => {
                 saturating_dec(&self.inner.active_files);
                 self.inner.failed_files.fetch_add(1, Ordering::Relaxed);
@@ -248,7 +260,11 @@ impl CopyProgress {
         let failed_files = self.inner.failed_files.load(Ordering::Relaxed);
         let active_files = self.inner.active_files.load(Ordering::Relaxed);
         let total_files = self.inner.total_files.load(Ordering::Relaxed);
-        let total_bytes = self.inner.total_bytes.load(Ordering::Relaxed);
+        let total_bytes = self
+            .inner
+            .total_bytes
+            .load(Ordering::Relaxed)
+            .saturating_sub(self.inner.skipped_bytes.load(Ordering::Relaxed));
         let copied_bytes = self.inner.copied_bytes.load(Ordering::Relaxed).min(
             if total_bytes > 0 {
                 total_bytes
@@ -276,11 +292,7 @@ impl CopyProgress {
             let secs = active_elapsed.as_secs_f64();
             let rate = (copied_bytes as f64 / secs) as u64;
             let remaining = total_bytes.saturating_sub(copied_bytes);
-            let eta = if rate > 0 {
-                Some(remaining / rate)
-            } else {
-                None
-            };
+            let eta = remaining.checked_div(rate);
             (Some(rate), eta)
         } else {
             (None, None)
@@ -292,6 +304,7 @@ impl CopyProgress {
         CopyProgressSnapshot {
             current_file: shared.current_file.clone(),
             completed_files,
+            skipped_files: self.inner.skipped_files.load(Ordering::Relaxed),
             failed_files,
             active_files,
             total_files,
@@ -343,7 +356,8 @@ impl CopyProgress {
 
 impl CopyProgressSnapshot {
     pub fn processed_files(&self) -> usize {
-        (self.completed_files + self.failed_files).min(self.total_files)
+        (self.completed_files + self.skipped_files + self.failed_files)
+            .min(self.total_files)
     }
 
     pub fn percent(&self) -> f32 {
@@ -410,7 +424,9 @@ impl CopyProgressSnapshot {
         }
 
         if self.failed_files == 0 {
-            return None;
+            return (self.skipped_files > 0).then(|| {
+                format!("Skipped {} existing item(s)", self.skipped_files)
+            });
         }
 
         let noun = if self.failed_files == 1 {
@@ -511,6 +527,20 @@ mod tests {
             file_bytes: 0,
             error,
         }
+    }
+
+    #[test]
+    fn skipping_excludes_bytes_without_recording_a_copy_or_failure() {
+        let progress = CopyProgress::with_totals(2, 100);
+        let mut skipped = update(ProgressPhase::Skipped, None);
+        skipped.file_bytes = 70;
+        progress.apply(skipped);
+        let snapshot = progress.snapshot();
+        assert_eq!(snapshot.total_bytes, 30);
+        assert_eq!(snapshot.processed_files(), 1);
+        assert_eq!(snapshot.completed_files, 0);
+        assert_eq!(snapshot.copied_bytes, 0);
+        assert_eq!(snapshot.failed_files, 0);
     }
 
     #[test]

@@ -92,7 +92,11 @@ fn sink() -> &'static Sink {
 /// - macOS: `~/Library/Logs/mcopy`
 /// - Linux: `$XDG_STATE_HOME/mcopy` (falling back to `~/.local/state/mcopy`)
 fn log_dir() -> Option<PathBuf> {
-    #[cfg(target_os = "windows")]
+    #[cfg(mcopy_store)]
+    {
+        Some(crate::platform::store::data_dir().join("logs"))
+    }
+    #[cfg(all(windows, not(mcopy_store)))]
     {
         dirs::data_local_dir().map(|base| base.join("mcopy").join("logs"))
     }

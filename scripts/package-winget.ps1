@@ -1,6 +1,7 @@
 <#
 .SYNOPSIS
-    Generate the winget-pkgs manifest for a built mcopy installer.
+    Optional standalone installer only. Microsoft Store uses its product ID
+    directly with winget install --id 9PNT1QPQSQBJ --source msstore --exact.
 
 .DESCRIPTION
     Emits the three YAML files winget requires, under
@@ -43,7 +44,7 @@ if (-not $InstallerPath) {
     $InstallerPath = Join-Path $repoRoot "dist\mcopy-setup-$($id.Version)-x86_64.exe"
 }
 if (-not (Test-Path $InstallerPath)) {
-    throw "installer not found at $InstallerPath — run scripts\package-windows.ps1 first"
+    throw "Installer missing at $InstallerPath. Run scripts\package-windows.ps1 first."
 }
 
 if (-not $ReleaseUrlBase) {

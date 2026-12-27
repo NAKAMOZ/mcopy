@@ -6,12 +6,14 @@ pub enum ProgressPhase {
     /// Incremental byte progress emitted while streaming a large file.
     Chunk,
     Finished,
+    /// Skipped by conflict policy. file_bytes is the size excluded from the transfer.
+    Skipped,
     Failed,
 }
 
 /// Progress update.
 ///
-/// `processed_files` counts both successful and failed filesystem items.
+/// `processed_files` counts copied, skipped and failed filesystem items.
 #[derive(Clone, Debug)]
 pub struct ProgressUpdate {
     pub phase: ProgressPhase,

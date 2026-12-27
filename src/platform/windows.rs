@@ -26,9 +26,7 @@ const EXE_PATH_VALUE: &str = "mcopyExePath";
 
 /// Explorer hides a verb whose key carries this value, whatever its contents.
 ///
-/// This is the only documented way to toggle a static verb's visibility without
-/// shipping a COM `IExplorerCommand` handler. Explorer re-reads it every time
-/// the menu is built, so the change is immediate and needs no restart.
+/// The Windows 11 COM command also reads this bit from the background verb.
 const LEGACY_DISABLE_VALUE: &str = "LegacyDisable";
 
 /// One Explorer context-menu entry. The five registry installers used to be
@@ -53,7 +51,7 @@ const MENU_ENTRIES: &[MenuEntry] = &[
     MenuEntry {
         path: r"Software\Classes\*\shell\mcopy_copy",
         label: "Copy with mcopy",
-        command_template: r#""{exe}" copy --append "%1""#,
+        command_template: r#""{exe}" copy --append --shell -- "%1""#,
         multi_select: true,
         is_paste: false,
     },
@@ -61,7 +59,7 @@ const MENU_ENTRIES: &[MenuEntry] = &[
     MenuEntry {
         path: r"Software\Classes\Directory\shell\mcopy_copy",
         label: "Copy with mcopy",
-        command_template: r#""{exe}" copy --append "%1""#,
+        command_template: r#""{exe}" copy --append --shell -- "%1""#,
         multi_select: true,
         is_paste: false,
     },
@@ -105,6 +103,53 @@ const LEGACY_HKLM_PATHS: &[&str] = &[
 ];
 
 pub struct WindowsMenu;
+
+impl WindowsMenu {
+    /// Signed installers ship the identity package next to the executable.
+    /// Keep package deployment separate from the cheap HKCU visibility updates.
+    pub fn register_explorer_package(
+        exe: &Path,
+        install: bool,
+    ) -> anyhow::Result<()> {
+        use std::os::windows::process::CommandExt;
+        use std::process::Command;
+        use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
+
+        let root = exe
+            .parent()
+            .ok_or_else(|| anyhow::anyhow!("Missing install folder"))?;
+        if !root.join("mcopy.msix").is_file() {
+            return Ok(());
+        }
+        let windows = std::env::var_os("SystemRoot")
+            .ok_or_else(|| anyhow::anyhow!("Missing SystemRoot"))?;
+        let output = Command::new(
+            Path::new(&windows)
+                .join(r"System32\WindowsPowerShell\v1.0\powershell.exe"),
+        )
+        .creation_flags(CREATE_NO_WINDOW)
+        .env("MCOPY_PACKAGE_ROOT", root)
+        .env(
+            "MCOPY_PACKAGE_ACTION",
+            if install { "install" } else { "remove" },
+        )
+        .args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            include_str!("explorer.ps1"),
+        ])
+        .output()?;
+        if !output.status.success() {
+            anyhow::bail!(
+                "AppX deployment failed ({}): {}",
+                output.status,
+                String::from_utf8_lossy(&output.stderr).trim()
+            );
+        }
+        Ok(())
+    }
+}
 
 impl ContextMenu for WindowsMenu {
     fn install(exe_path: &Path) -> anyhow::Result<()> {

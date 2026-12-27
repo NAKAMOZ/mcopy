@@ -1,12 +1,20 @@
+mod conflict;
 mod controller;
 mod error;
 mod progress;
 mod walk;
 
+pub use conflict::{
+    ConflictAction, ConflictDecision, ConflictInfo, ConflictPolicy,
+    ConflictReceiver, ConflictRequest, ConflictResolver,
+};
 pub use controller::CopyController;
 pub use error::CopyErrorKind;
 pub use progress::{ProgressCallback, ProgressPhase, ProgressUpdate};
-pub use walk::{CopyItem, CopyItemKind, collect_files, precreate_directories};
+pub use walk::{
+    CopyItem, CopyItemKind, collect_files, precreate_directories,
+    unique_copy_destination,
+};
 
 use crate::log_warn;
 
@@ -30,6 +38,7 @@ const CHUNK_REPORT_INTERVAL: u64 = 1024 * 1024;
 enum ItemOutcome {
     /// Bytes not yet reported via [`ProgressPhase::Chunk`].
     Copied(u64),
+    Skipped,
     Cancelled,
     Failed(CopyErrorKind, String),
 }
@@ -41,6 +50,24 @@ pub async fn copy_files_with_progress(
     callback: Option<ProgressCallback>,
     control: Option<CopyController>,
 ) -> anyhow::Result<()> {
+    copy_files_with_options(
+        items,
+        concurrency,
+        callback,
+        control,
+        ConflictResolver::default(),
+    )
+    .await
+}
+
+/// Copy filesystem items with explicit conflict resolution.
+pub async fn copy_files_with_options(
+    items: Vec<CopyItem>,
+    concurrency: usize,
+    callback: Option<ProgressCallback>,
+    control: Option<CopyController>,
+    conflict: ConflictResolver,
+) -> anyhow::Result<()> {
     let items_processed = Arc::new(AtomicUsize::new(0));
     let control = control.unwrap_or_default();
 
@@ -48,6 +75,7 @@ pub async fn copy_files_with_progress(
         let callback = callback.as_ref().map(|cb| cb as &ProgressCallback);
         let items_processed = items_processed.clone();
         let control = control.clone();
+        let conflict = conflict.clone();
 
         async move {
             if control.is_cancelled() {
@@ -93,22 +121,16 @@ pub async fn copy_files_with_progress(
                 }
             };
 
-            match copy_item(&item, &control, &on_chunk).await {
+            let outcome =
+                copy_item(&item, &control, &conflict, &on_chunk).await;
+            let (phase, file_bytes, error) = match outcome {
                 ItemOutcome::Copied(bytes) => {
-                    let processed =
-                        items_processed.fetch_add(1, Ordering::Relaxed) + 1;
-
-                    if let Some(cb) = callback {
-                        cb(ProgressUpdate {
-                            phase: ProgressPhase::Finished,
-                            processed_files: processed,
-                            file_name,
-                            file_bytes: bytes,
-                            error: None,
-                        });
-                    }
+                    (ProgressPhase::Finished, bytes, None)
                 },
-                ItemOutcome::Cancelled => {},
+                ItemOutcome::Skipped => {
+                    (ProgressPhase::Skipped, item.size, None)
+                },
+                ItemOutcome::Cancelled => return,
                 ItemOutcome::Failed(kind, message) => {
                     log_warn!(
                         "copy failed ({kind:?}): {} -> {} | {message}",
@@ -116,18 +138,19 @@ pub async fn copy_files_with_progress(
                         item.dst.display(),
                     );
 
-                    let processed =
-                        items_processed.fetch_add(1, Ordering::Relaxed) + 1;
-                    if let Some(cb) = callback {
-                        cb(ProgressUpdate {
-                            phase: ProgressPhase::Failed,
-                            processed_files: processed,
-                            file_name,
-                            file_bytes: 0,
-                            error: Some(kind),
-                        });
-                    }
+                    (ProgressPhase::Failed, 0, Some(kind))
                 },
+            };
+            let processed_files =
+                items_processed.fetch_add(1, Ordering::Relaxed) + 1;
+            if let Some(cb) = callback {
+                cb(ProgressUpdate {
+                    phase,
+                    processed_files,
+                    file_name,
+                    file_bytes,
+                    error,
+                });
             }
         }
     }))
@@ -141,90 +164,156 @@ pub async fn copy_files_with_progress(
 async fn copy_item(
     item: &CopyItem,
     control: &CopyController,
-    on_chunk: &dyn Fn(u64),
+    conflict: &ConflictResolver,
+    on_chunk: &(dyn Fn(u64) + Sync),
 ) -> ItemOutcome {
     match &item.kind {
-        CopyItemKind::File => {
-            if item.size >= CHUNKED_COPY_THRESHOLD {
-                copy_file_chunked(item, control, on_chunk).await
-            } else {
-                match fs::copy(&item.src, &item.dst).await {
-                    Ok(bytes) => {
-                        preserve_mtime(&item.src, &item.dst);
-                        ItemOutcome::Copied(bytes)
-                    },
-                    Err(e) => ItemOutcome::Failed(
-                        CopyErrorKind::classify(&e),
-                        e.to_string(),
-                    ),
-                }
-            }
-        },
         CopyItemKind::Directory => match fs::create_dir_all(&item.dst).await {
             Ok(()) => ItemOutcome::Copied(0),
-            Err(e) => {
-                ItemOutcome::Failed(CopyErrorKind::classify(&e), e.to_string())
-            },
-        },
-        CopyItemKind::Symlink {
-            target,
-            target_is_dir,
-        } => {
-            if let Err(e) = remove_existing_file_or_symlink(&item.dst).await {
-                return ItemOutcome::Failed(
-                    CopyErrorKind::from_anyhow(&e),
-                    e.to_string(),
-                );
-            }
-            match create_symlink(target, &item.dst, *target_is_dir).await {
-                Ok(()) => ItemOutcome::Copied(0),
-                Err(e) => ItemOutcome::Failed(
-                    CopyErrorKind::from_anyhow(&e),
-                    e.to_string(),
-                ),
-            }
+            Err(e) => failed(e),
         },
         CopyItemKind::Unreadable {
             error_kind,
             message,
         } => ItemOutcome::Failed(*error_kind, message.clone()),
+        _ => copy_leaf(item, control, conflict, on_chunk)
+            .await
+            .unwrap_or_else(failed),
     }
 }
 
-async fn copy_file_chunked(
+fn failed(e: std::io::Error) -> ItemOutcome {
+    ItemOutcome::Failed(CopyErrorKind::classify(&e), e.to_string())
+}
+
+// Reserve new paths exclusively. Two workers may have the same basename or
+// choose the same " - Copy" sibling before either has begun writing.
+async fn copy_leaf(
     item: &CopyItem,
     control: &CopyController,
-    on_chunk: &dyn Fn(u64),
-) -> ItemOutcome {
-    let mut src = match fs::File::open(&item.src).await {
-        Ok(file) => file,
-        Err(e) => {
-            return ItemOutcome::Failed(
-                CopyErrorKind::classify(&e),
-                e.to_string(),
-            );
-        },
-    };
+    conflict: &ConflictResolver,
+    on_chunk: &(dyn Fn(u64) + Sync),
+) -> std::io::Result<ItemOutcome> {
+    use std::io::ErrorKind;
+    let mut dst = item.dst.clone();
+    let mut rename = false;
+    loop {
+        let exists = match fs::symlink_metadata(&dst).await {
+            Ok(_) => true,
+            Err(e) if e.kind() == ErrorKind::NotFound => false,
+            Err(e) => return Err(e),
+        };
+        if exists && !rename {
+            let action = tokio::select! {
+                _ = control.cancelled() => return Ok(ItemOutcome::Cancelled),
+                decision = conflict.resolve(&item.src, &dst) => decision,
+            };
+            if !control.wait_until_resumed().await {
+                return Ok(ItemOutcome::Cancelled);
+            }
+            match action {
+                ConflictAction::Skip => return Ok(ItemOutcome::Skipped),
+                ConflictAction::Rename => rename = true,
+                ConflictAction::Overwrite => {
+                    // A failed or cancelled transfer must leave the old file
+                    // intact. Rename replaces a link without following it.
+                    let staging = tempfile::tempdir_in(
+                        dst.parent().unwrap_or(Path::new(".")),
+                    )?;
+                    let path = staging.path().join("replacement");
+                    let outcome =
+                        write_new(item, &path, control, on_chunk).await?;
+                    if control.is_cancelled() {
+                        return Ok(ItemOutcome::Cancelled);
+                    }
+                    if matches!(outcome, ItemOutcome::Copied(_)) {
+                        fs::rename(&path, &dst).await?;
+                    }
+                    return Ok(outcome);
+                },
+            }
+        }
+        if rename {
+            dst = unique_copy_destination(&item.dst, false);
+        }
+        if control.is_cancelled() {
+            return Ok(ItemOutcome::Cancelled);
+        }
+        match write_new(item, &dst, control, on_chunk).await {
+            Err(e) if e.kind() == ErrorKind::AlreadyExists => continue,
+            result => return result,
+        }
+    }
+}
 
+async fn write_new(
+    item: &CopyItem,
+    dst_path: &Path,
+    control: &CopyController,
+    on_chunk: &(dyn Fn(u64) + Sync),
+) -> std::io::Result<ItemOutcome> {
+    if let CopyItemKind::Symlink {
+        target,
+        target_is_dir,
+    } = &item.kind
+    {
+        create_symlink(target, dst_path, *target_is_dir).await?;
+        return Ok(ItemOutcome::Copied(0));
+    }
+    if item.size < CHUNKED_COPY_THRESHOLD {
+        // One blocking task for a small file, including metadata and cleanup.
+        let src = item.src.clone();
+        let dst = dst_path.to_owned();
+        return tokio::task::spawn_blocking(move || {
+            let mut input = std::fs::File::open(src)?;
+            let mut output = std::fs::File::create_new(&dst)?;
+            match std::io::copy(&mut input, &mut output) {
+                Ok(bytes) => {
+                    if let Ok(meta) = input.metadata() {
+                        if let Ok(time) = meta.modified() {
+                            let _ = output.set_modified(time);
+                        }
+                        let _ = output.set_permissions(meta.permissions());
+                    }
+                    Ok(ItemOutcome::Copied(bytes))
+                },
+                Err(error) => {
+                    drop(output);
+                    let _ = std::fs::remove_file(dst);
+                    Ok(failed(error))
+                },
+            }
+        })
+        .await?;
+    }
+    let mut src = fs::File::open(&item.src).await?;
     let src_meta = src.metadata().await.ok();
+    let dst = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(dst_path)
+        .await?;
+    Ok(
+        copy_file_chunked(&mut src, dst, src_meta, dst_path, control, on_chunk)
+            .await,
+    )
+}
 
-    let mut dst = match fs::File::create(&item.dst).await {
-        Ok(file) => file,
-        Err(e) => {
-            return ItemOutcome::Failed(
-                CopyErrorKind::classify(&e),
-                e.to_string(),
-            );
-        },
-    };
-
+async fn copy_file_chunked(
+    src: &mut fs::File,
+    mut dst: fs::File,
+    src_meta: Option<std::fs::Metadata>,
+    dst_path: &Path,
+    control: &CopyController,
+    on_chunk: &(dyn Fn(u64) + Sync),
+) -> ItemOutcome {
     let mut buf = vec![0u8; COPY_BUFFER_SIZE];
     let mut pending_report: u64 = 0;
 
     loop {
         if control.is_cancelled() || !control.wait_until_resumed().await {
             drop(dst);
-            let _ = fs::remove_file(&item.dst).await;
+            let _ = fs::remove_file(dst_path).await;
             return ItemOutcome::Cancelled;
         }
 
@@ -233,7 +322,7 @@ async fn copy_file_chunked(
             Ok(n) => n,
             Err(e) => {
                 drop(dst);
-                let _ = fs::remove_file(&item.dst).await;
+                let _ = fs::remove_file(dst_path).await;
                 return ItemOutcome::Failed(
                     CopyErrorKind::classify(&e),
                     e.to_string(),
@@ -243,7 +332,7 @@ async fn copy_file_chunked(
 
         if let Err(e) = dst.write_all(&buf[..read]).await {
             drop(dst);
-            let _ = fs::remove_file(&item.dst).await;
+            let _ = fs::remove_file(dst_path).await;
             return ItemOutcome::Failed(
                 CopyErrorKind::classify(&e),
                 e.to_string(),
@@ -259,29 +348,21 @@ async fn copy_file_chunked(
 
     if let Err(e) = dst.flush().await {
         drop(dst);
-        let _ = fs::remove_file(&item.dst).await;
+        let _ = fs::remove_file(dst_path).await;
         return ItemOutcome::Failed(CopyErrorKind::classify(&e), e.to_string());
     }
 
     drop(dst);
 
     if let Some(meta) = src_meta {
-        let _ = fs::set_permissions(&item.dst, meta.permissions()).await;
+        let _ = fs::set_permissions(dst_path, meta.permissions()).await;
         if let Ok(modified) = meta.modified() {
-            set_file_modified(&item.dst, modified);
+            set_file_modified(dst_path, modified);
         }
     }
 
     // Return any leftover bytes not yet emitted via `on_chunk`.
     ItemOutcome::Copied(pending_report)
-}
-
-fn preserve_mtime(src: &Path, dst: &Path) {
-    if let Ok(meta) = std::fs::metadata(src)
-        && let Ok(modified) = meta.modified()
-    {
-        set_file_modified(dst, modified);
-    }
 }
 
 fn set_file_modified(path: &Path, modified: std::time::SystemTime) {
@@ -295,27 +376,13 @@ fn set_file_modified(path: &Path, modified: std::time::SystemTime) {
     }
 }
 
-async fn remove_existing_file_or_symlink(
-    path: &std::path::Path,
-) -> anyhow::Result<()> {
-    let Ok(metadata) = fs::symlink_metadata(path).await else {
-        return Ok(());
-    };
-
-    if metadata.file_type().is_symlink() || metadata.is_file() {
-        fs::remove_file(path).await?;
-    }
-
-    Ok(())
-}
-
 #[cfg(unix)]
 async fn create_symlink(
     target: &std::path::Path,
     link: &std::path::Path,
     _target_is_dir: bool,
-) -> anyhow::Result<()> {
-    Ok(tokio::fs::symlink(target, link).await?)
+) -> std::io::Result<()> {
+    tokio::fs::symlink(target, link).await
 }
 
 #[cfg(windows)]
@@ -323,7 +390,7 @@ async fn create_symlink(
     target: &std::path::Path,
     link: &std::path::Path,
     target_is_dir: bool,
-) -> anyhow::Result<()> {
+) -> std::io::Result<()> {
     if target_is_dir {
         tokio::fs::symlink_dir(target, link).await?;
     } else {
@@ -422,5 +489,134 @@ mod tests {
         let meta = std::fs::symlink_metadata(&copied_link).unwrap();
         assert!(meta.file_type().is_symlink());
         assert_eq!(std::fs::read_link(&copied_link).unwrap(), target);
+    }
+
+    #[tokio::test]
+    async fn concurrent_renames_keep_every_source() {
+        let dir = tempfile::tempdir().unwrap();
+        let dst = dir.path().join("out");
+        std::fs::create_dir(&dst).unwrap();
+        let mut items = Vec::new();
+        for i in 0..8u8 {
+            let src = dir.path().join(i.to_string()).join("same.txt");
+            std::fs::create_dir(src.parent().unwrap()).unwrap();
+            std::fs::write(&src, [i]).unwrap();
+            items.extend(collect_files(&src, &dst).await.unwrap());
+        }
+        copy_files_with_options(
+            items,
+            8,
+            None,
+            None,
+            ConflictResolver::new(ConflictPolicy::Rename),
+        )
+        .await
+        .unwrap();
+        let mut contents: Vec<_> = std::fs::read_dir(&dst)
+            .unwrap()
+            .map(|entry| std::fs::read(entry.unwrap().path()).unwrap()[0])
+            .collect();
+        contents.sort_unstable();
+        assert_eq!(contents, (0..8).collect::<Vec<_>>());
+    }
+
+    #[tokio::test]
+    async fn cancel_while_prompting_unblocks_workers_without_a_decision() {
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("input");
+        let dst = dir.path().join("out");
+        std::fs::create_dir(&dst).unwrap();
+        std::fs::write(&src, b"new").unwrap();
+        std::fs::write(dst.join("input"), b"old").unwrap();
+        let items = collect_files(&src, &dst).await.unwrap();
+        let controller = CopyController::new();
+        let (resolver, mut rx) = ConflictResolver::interactive();
+        let task = tokio::spawn(copy_files_with_options(
+            items,
+            1,
+            None,
+            Some(controller.clone()),
+            resolver,
+        ));
+        let request = rx.recv().await.unwrap();
+        controller.cancel();
+        tokio::time::timeout(Duration::from_secs(2), task)
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        assert!(request.responder.is_closed());
+        assert_eq!(std::fs::read(dst.join("input")).unwrap(), b"old");
+    }
+
+    #[tokio::test]
+    async fn cancelled_chunked_overwrite_preserves_previous_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("input");
+        let dst = dir.path().join("out");
+        std::fs::create_dir(&dst).unwrap();
+        std::fs::File::create(&src)
+            .unwrap()
+            .set_len(CHUNKED_COPY_THRESHOLD)
+            .unwrap();
+        std::fs::write(dst.join("input"), b"old").unwrap();
+        let items = collect_files(&src, &dst).await.unwrap();
+        let controller = CopyController::new();
+        let cancel = controller.clone();
+        let callback = Box::new(move |update: ProgressUpdate| {
+            if update.phase == ProgressPhase::Chunk {
+                cancel.cancel();
+            }
+        });
+        copy_files_with_progress(
+            items,
+            1,
+            Some(callback),
+            Some(controller.clone()),
+        )
+        .await
+        .unwrap();
+        assert!(controller.is_cancelled());
+        assert_eq!(std::fs::read(dst.join("input")).unwrap(), b"old");
+        assert_eq!(std::fs::read_dir(dst).unwrap().count(), 1);
+    }
+
+    #[tokio::test]
+    async fn conflict_skip_and_rename_policies_preserve_existing_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("src").join("doc.txt");
+        let dst_dir = dir.path().join("dst");
+        let existing = dst_dir.join("doc.txt");
+        std::fs::create_dir_all(src.parent().unwrap()).unwrap();
+        std::fs::create_dir_all(&dst_dir).unwrap();
+        std::fs::write(&src, b"new-content").unwrap();
+        std::fs::write(&existing, b"original").unwrap();
+
+        let items = collect_files(&src, &dst_dir).await.unwrap();
+        copy_files_with_options(
+            items.clone(),
+            1,
+            None,
+            None,
+            ConflictResolver::new(ConflictPolicy::Skip),
+        )
+        .await
+        .unwrap();
+        assert_eq!(std::fs::read(&existing).unwrap(), b"original");
+
+        copy_files_with_options(
+            items,
+            1,
+            None,
+            None,
+            ConflictResolver::new(ConflictPolicy::Rename),
+        )
+        .await
+        .unwrap();
+        assert_eq!(std::fs::read(&existing).unwrap(), b"original");
+        assert_eq!(
+            std::fs::read(dst_dir.join("doc - Copy.txt")).unwrap(),
+            b"new-content"
+        );
     }
 }

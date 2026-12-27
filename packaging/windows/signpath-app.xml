@@ -1,0 +1,16 @@
+<artifact-configuration xmlns="http://signpath.io/artifact-configuration/v1">
+  <parameters>
+    <parameter name="version" required="true" />
+  </parameters>
+  <zip-file>
+    <pe-file path="mcopy.exe" product-name="mcopy" product-version="${version}" original-filename="mcopy.exe">
+      <authenticode-sign />
+    </pe-file>
+    <pe-file path="mcopyExplorer.dll" product-name="mcopy" product-version="${version}" original-filename="mcopyExplorer.dll">
+      <authenticode-sign />
+    </pe-file>
+    <msix-file path="mcopy.msix">
+      <authenticode-sign />
+    </msix-file>
+  </zip-file>
+</artifact-configuration>

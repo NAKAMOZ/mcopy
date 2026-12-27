@@ -10,14 +10,47 @@
 
 .PARAMETER SkipBuild
     Use the existing target\release\mcopy.exe instead of rebuilding.
+
+.PARAMETER CertificateThumbprint
+    Sign and include the Windows 11 Explorer extension using a trusted code
+    signing certificate in the current user's Personal store.
+
+.PARAMETER TimestampUrl
+    Optional RFC 3161 timestamp service for SignTool.
+
+.PARAMETER LocalTest
+    Use the local mcopy test certificate and isolate output in dist\local-test.
+
+.PARAMETER SignedPayloadPublisher
+    Verify files returned by the external signer before building an installer
+    for a second signing request.
 #>
 [CmdletBinding()]
 param(
-    [switch]$SkipBuild
+    [switch]$SkipBuild,
+    [switch]$LocalTest,
+    [string]$SignedPayloadPublisher,
+    [string]$CertificateThumbprint,
+    [string]$TimestampUrl
 )
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
+. "$PSScriptRoot\WindowsSigning.ps1"
+if ($SignedPayloadPublisher -and ($CertificateThumbprint -or $LocalTest)) {
+    throw 'Select either a local certificate or externally signed files.'
+}
+if ($LocalTest -and !$CertificateThumbprint) {
+    $localCert = Get-ChildItem Cert:\CurrentUser\My -CodeSigningCert |
+        Where-Object { $_.Subject -eq 'CN=mcopy Local Test' -and $_.HasPrivateKey -and $_.NotAfter -gt (Get-Date) -and (Test-Path "Cert:\LocalMachine\TrustedPeople\$($_.Thumbprint)") } |
+        Sort-Object NotAfter -Descending | Select-Object -First 1
+    if (!$localCert) { throw 'No trusted local mcopy test certificate found.' }
+    $CertificateThumbprint = $localCert.Thumbprint
+}
+if ($CertificateThumbprint) {
+    $certificate = Get-Item -LiteralPath "Cert:\CurrentUser\My\$CertificateThumbprint"
+    if ($certificate.Issuer -eq $certificate.Subject) { $LocalTest = $true }
+}
 
 $repoRoot = Split-Path -Parent $PSScriptRoot
 Push-Location $repoRoot
@@ -45,22 +78,11 @@ try {
         throw "Release binary not found at $exePath"
     }
 
-    # Locate the Inno Setup compiler. It is not on PATH by default even after
-    # `choco install innosetup`, so check the standard install locations too.
-    $isccCmd = Get-Command 'iscc.exe' -ErrorAction SilentlyContinue
-    $iscc = if ($isccCmd) { $isccCmd.Source } else { $null }
-    if (-not $iscc) {
-        $candidates = @(
-            "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
-            "${env:ProgramFiles}\Inno Setup 6\ISCC.exe"
-        )
-        $iscc = $candidates | Where-Object { $_ -and (Test-Path $_) } | Select-Object -First 1
-    }
-    if (-not $iscc) {
-        throw 'Inno Setup (ISCC.exe) not found. Install it with: choco install innosetup'
-    }
+    $iscc = Get-McopyInnoCompiler
 
-    New-Item -ItemType Directory -Force -Path (Join-Path $repoRoot 'dist') | Out-Null
+    $output = Join-Path $repoRoot 'dist'
+    if ($LocalTest) { $output = Join-Path $output 'local-test' }
+    New-Item -ItemType Directory -Force -Path $output | Out-Null
 
     $script = Join-Path $repoRoot 'packaging\windows\mcopy.iss'
 
@@ -71,14 +93,27 @@ try {
     if (($prefix -join ',') -ne '239,187,191') {
         throw "packaging\windows\mcopy.iss lost its UTF-8 BOM; re-save it as UTF-8 with BOM"
     }
-    & $iscc "/DAppVersion=$version" $script
+    $defines = @("/DAppVersion=$version", "/O$output")
+    if ($CertificateThumbprint) {
+        & "$PSScriptRoot\package-explorer.ps1" -CertificateThumbprint $CertificateThumbprint -TimestampUrl $TimestampUrl
+        $defines += '/DModernExplorer'
+    } elseif ($SignedPayloadPublisher) {
+        Invoke-McopySigning -Files 'target\explorer\mcopy.exe','target\explorer\mcopyExplorer.dll','target\explorer\mcopy.msix' -Publisher $SignedPayloadPublisher
+        $defines += '/DModernExplorer'
+    } else {
+        Write-Warning 'No signing certificate supplied. Packaging classic Explorer verbs only.'
+    }
+    & $iscc @defines $script
     if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed ($LASTEXITCODE)" }
 
-    $installer = Join-Path $repoRoot "dist\mcopy-setup-$version-x86_64.exe"
+    $installer = Join-Path $output "mcopy-setup-$version-x86_64.exe"
     if (-not (Test-Path $installer)) {
         throw "Expected installer not produced at $installer"
     }
 
+    if ($CertificateThumbprint) {
+        Invoke-McopySigning -Files $installer -Publisher $certificate.Subject -CertificateThumbprint $CertificateThumbprint -TimestampUrl $TimestampUrl
+    }
     Write-Host "wrote $installer"
 }
 finally {

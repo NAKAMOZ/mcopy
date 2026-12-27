@@ -43,6 +43,16 @@ impl CopyController {
         self.cancelled.load(Ordering::Acquire)
     }
 
+    pub(crate) async fn cancelled(&self) {
+        loop {
+            let changed = self.notify.notified();
+            if self.is_cancelled() {
+                return;
+            }
+            changed.await;
+        }
+    }
+
     pub(crate) async fn wait_until_resumed(&self) -> bool {
         loop {
             if self.is_cancelled() {

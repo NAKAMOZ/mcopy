@@ -1,12 +1,16 @@
 //! Platform shell-integration behavior, exercised against the real OS.
 //!
-//! These tests write to the *actual* per-user integration points, because that
+//! On Windows, redirect registry operations to an application hive so a test
+//! cannot remove live Explorer commands or point them at the test binary.
+//! On other platforms tests write to the per-user integration points, because that
 //! is the thing under test: nothing here needs elevation in 0.3, which is
 //! precisely the property being asserted.
 //!
 //! They run serially and restore the prior state, so a developer's own mcopy
 //! installation survives a test run. Anything that would require administrator
 //! or root rights is skipped rather than attempted.
+
+#![cfg(not(mcopy_store))]
 
 use mcopy::platform::{
     self, ContextMenu, ContextMenuInstallState, PasteVisibility, Platform,
@@ -28,15 +32,23 @@ fn serial() -> MutexGuard<'static, ()> {
 /// Restores whatever integration state existed before the test.
 struct Restore {
     was_installed: bool,
+    #[cfg(windows)]
+    _registry: windows::TestRegistry,
 }
 
 impl Restore {
     fn capture() -> Self {
+        #[cfg(windows)]
+        let _registry = windows::TestRegistry::new();
         let was_installed = matches!(
             Platform::state(),
             Ok(ContextMenuInstallState::Installed { .. })
         );
-        Self { was_installed }
+        Self {
+            was_installed,
+            #[cfg(windows)]
+            _registry,
+        }
     }
 }
 
@@ -204,8 +216,49 @@ fn toggling_paste_visibility_without_an_install_is_harmless() {
 #[cfg(target_os = "windows")]
 mod windows {
     use super::*;
+    use windows_sys::Win32::System::Registry::RegOverridePredefKey;
     use winreg::RegKey;
     use winreg::enums::*;
+
+    pub struct TestRegistry {
+        _hive: RegKey,
+        _dir: tempfile::TempDir,
+    }
+
+    impl TestRegistry {
+        pub fn new() -> Self {
+            let dir = tempfile::tempdir().unwrap();
+            let hive = RegKey::load_app_key(dir.path().join("test.dat"), true)
+                .unwrap();
+            let guard = Self {
+                _hive: hive,
+                _dir: dir,
+            };
+            for (root, name) in
+                [(HKEY_CURRENT_USER, "user"), (HKEY_LOCAL_MACHINE, "machine")]
+            {
+                let (key, _) = guard._hive.create_subkey(name).unwrap();
+                // SAFETY: the handle is valid and Windows retains a reference
+                // to the key. All tests in this process hold SERIAL.
+                assert_eq!(
+                    unsafe { RegOverridePredefKey(root, key.raw_handle()) },
+                    0
+                );
+            }
+            guard
+        }
+    }
+
+    impl Drop for TestRegistry {
+        fn drop(&mut self) {
+            for root in [HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE] {
+                // SAFETY: a null replacement restores the predefined mapping.
+                unsafe {
+                    RegOverridePredefKey(root, std::ptr::null_mut());
+                }
+            }
+        }
+    }
 
     const PASTE_KEYS: &[&str] = &[
         r"Software\Classes\Directory\Background\shell\mcopy_paste",
