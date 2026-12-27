@@ -177,6 +177,15 @@ fn is_same_existing_path(src: &Path, dst: &Path) -> bool {
 
 /// Build a non-colliding sibling name (`file - Copy.ext`, `file - Copy (2).ext`).
 pub fn unique_copy_destination(path: &Path, is_dir: bool) -> PathBuf {
+    copy_candidates(path, is_dir)
+        .find(|candidate| std::fs::symlink_metadata(candidate).is_err())
+        .unwrap_or_else(|| path.to_owned())
+}
+
+pub(super) fn copy_candidates(
+    path: &Path,
+    is_dir: bool,
+) -> impl Iterator<Item = PathBuf> + '_ {
     let parent = path.parent().unwrap_or_else(|| Path::new(""));
     let file_name = path
         .file_name()
@@ -195,24 +204,16 @@ pub fn unique_copy_destination(path: &Path, is_dir: bool) -> PathBuf {
         }
     };
 
-    for attempt in 1usize.. {
+    let stem = stem.to_owned();
+    (1usize..).map(move |attempt| {
         let candidate_name = match (attempt, ext) {
             (1, Some(ext)) => format!("{stem} - Copy.{ext}"),
             (1, None) => format!("{stem} - Copy"),
             (n, Some(ext)) => format!("{stem} - Copy ({n}).{ext}"),
             (n, None) => format!("{stem} - Copy ({n})"),
         };
-        let candidate = parent.join(candidate_name);
-        if fs_missing(&candidate) {
-            return candidate;
-        }
-    }
-
-    path.to_path_buf()
-}
-
-fn fs_missing(path: &Path) -> bool {
-    std::fs::symlink_metadata(path).is_err()
+        parent.join(candidate_name)
+    })
 }
 
 /// Files and subdirectories discovered in a single directory.

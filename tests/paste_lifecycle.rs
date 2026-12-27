@@ -12,7 +12,7 @@
 use mcopy::clipboard::{ClipboardState, ClipboardStore, SESSION_WINDOW};
 use mcopy::{
     CopyController, CopyErrorKind, CopySummary, ProgressUpdate, collect_files,
-    copy_files_with_progress, precreate_directories,
+    copy_files_with_progress,
 };
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -68,7 +68,6 @@ async fn paste(
         );
     }
 
-    precreate_directories(&items).await.unwrap();
     copy_files_with_progress(items, 4, None, Some(controller.clone()))
         .await
         .expect("the queue itself must not fail")

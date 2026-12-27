@@ -1,5 +1,6 @@
 mod conflict;
 mod controller;
+mod directories;
 mod error;
 mod progress;
 mod walk;
@@ -115,7 +116,21 @@ pub async fn copy_files_with_options(
     let items_processed = Arc::new(AtomicUsize::new(0));
     let control = control.unwrap_or_default();
 
-    stream::iter(items.into_iter().map(|item| {
+    let plan = directories::DirectoryPlan::prepare(
+        &items,
+        concurrency,
+        &control,
+        &conflict,
+    )
+    .await;
+    stream::iter(items.into_iter().map(|mut item| {
+        let blocked = plan.route(
+            &mut item.dst,
+            matches!(
+                item.kind,
+                CopyItemKind::Directory | CopyItemKind::Unreadable { .. }
+            ),
+        );
         let callback = callback.as_ref().map(|cb| cb as &ProgressCallback);
         let items_processed = items_processed.clone();
         let control = control.clone();
@@ -157,8 +172,10 @@ pub async fn copy_files_with_options(
                 }
             };
 
-            let outcome =
-                copy_item(&item, &control, &conflict, &on_chunk).await;
+            let outcome = match blocked {
+                Some(outcome) => outcome,
+                None => copy_item(&item, &control, &conflict, &on_chunk).await,
+            };
             let (phase, file_bytes, error) = match outcome {
                 ItemOutcome::Copied(bytes) => {
                     (ProgressPhase::Finished, bytes, None)
@@ -215,10 +232,7 @@ async fn copy_item(
     on_chunk: &(dyn Fn(u64) + Sync),
 ) -> ItemOutcome {
     match &item.kind {
-        CopyItemKind::Directory => match fs::create_dir_all(&item.dst).await {
-            Ok(()) => ItemOutcome::Copied(0),
-            Err(e) => failed(e),
-        },
+        CopyItemKind::Directory => ItemOutcome::Copied(0),
         CopyItemKind::Unreadable {
             error_kind,
             message,
@@ -245,15 +259,16 @@ async fn copy_leaf(
     let mut dst = item.dst.clone();
     let mut rename = false;
     loop {
-        let exists = match fs::symlink_metadata(&dst).await {
-            Ok(_) => true,
-            Err(e) if e.kind() == ErrorKind::NotFound => false,
+        let existing = match fs::symlink_metadata(&dst).await {
+            Ok(meta) => Some(meta),
+            Err(e) if e.kind() == ErrorKind::NotFound => None,
             Err(e) => return Err(e),
         };
-        if exists && !rename {
+        if let Some(meta) = existing.filter(|_| !rename) {
+            let type_mismatch = meta.is_dir();
             let action = tokio::select! {
                 _ = control.cancelled() => return Ok(ItemOutcome::Cancelled),
-                decision = conflict.resolve(&item.src, &dst) => decision,
+                decision = conflict.resolve_for(&item.src, &dst, type_mismatch) => decision,
             };
             if !control.wait_until_resumed().await {
                 return Ok(ItemOutcome::Cancelled);
@@ -261,6 +276,12 @@ async fn copy_leaf(
             match action {
                 ConflictAction::Skip => return Ok(ItemOutcome::Skipped),
                 ConflictAction::Rename => rename = true,
+                ConflictAction::Overwrite if type_mismatch => {
+                    return Err(std::io::Error::new(
+                        ErrorKind::AlreadyExists,
+                        "Cannot replace a folder with a file. Choose Skip or Keep Both.",
+                    ));
+                },
                 ConflictAction::Overwrite => {
                     // A failed or cancelled transfer must leave the old file
                     // intact. Rename replaces a link without following it.

@@ -30,6 +30,7 @@ pub enum ConflictAction {
 pub struct ConflictInfo {
     pub src: PathBuf,
     pub dst: PathBuf,
+    pub type_mismatch: bool,
     pub src_size: u64,
     pub dst_size: u64,
     pub src_modified: Option<SystemTime>,
@@ -82,7 +83,26 @@ impl ConflictResolver {
         (resolver, rx)
     }
 
+    // A previous "Replace all" only applies to compatible files.
+    fn applied_action(&self, type_mismatch: bool) -> Option<ConflictAction> {
+        self.apply_all
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .filter(|action| {
+                !type_mismatch || *action != ConflictAction::Overwrite
+            })
+    }
+
     pub async fn resolve(&self, src: &Path, dst: &Path) -> ConflictAction {
+        self.resolve_for(src, dst, false).await
+    }
+
+    pub(super) async fn resolve_for(
+        &self,
+        src: &Path,
+        dst: &Path,
+        type_mismatch: bool,
+    ) -> ConflictAction {
         match self.policy {
             ConflictPolicy::Overwrite => return ConflictAction::Overwrite,
             ConflictPolicy::Skip => return ConflictAction::Skip,
@@ -90,9 +110,7 @@ impl ConflictResolver {
             ConflictPolicy::Ask => {},
         }
 
-        if let Some(action) =
-            *self.apply_all.lock().unwrap_or_else(|e| e.into_inner())
-        {
+        if let Some(action) = self.applied_action(type_mismatch) {
             return action;
         }
 
@@ -100,9 +118,7 @@ impl ConflictResolver {
         // multiple conflict panels simultaneously.
         let _gate = self.prompt_gate.lock().await;
 
-        if let Some(action) =
-            *self.apply_all.lock().unwrap_or_else(|e| e.into_inner())
-        {
+        if let Some(action) = self.applied_action(type_mismatch) {
             return action;
         }
 
@@ -110,7 +126,7 @@ impl ConflictResolver {
             return ConflictAction::Skip;
         };
 
-        let info = gather_conflict_info(src, dst).await;
+        let info = gather_conflict_info(src, dst, type_mismatch).await;
         let (responder, rx) = oneshot::channel();
         if tx.send(ConflictRequest { info, responder }).is_err() {
             return ConflictAction::Skip;
@@ -129,11 +145,16 @@ impl ConflictResolver {
     }
 }
 
-async fn gather_conflict_info(src: &Path, dst: &Path) -> ConflictInfo {
+async fn gather_conflict_info(
+    src: &Path,
+    dst: &Path,
+    type_mismatch: bool,
+) -> ConflictInfo {
     let src_meta = tokio::fs::metadata(src).await.ok();
     let dst_meta = tokio::fs::metadata(dst).await.ok();
 
     ConflictInfo {
+        type_mismatch,
         src: src.to_path_buf(),
         dst: dst.to_path_buf(),
         src_size: src_meta.as_ref().map_or(0, |m| m.len()),

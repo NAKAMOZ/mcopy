@@ -11,7 +11,7 @@ use mcopy::{
     ConflictPolicy, ConflictResolver, CopyController, CopyItem, CopySummary,
     ProgressPhase, ProgressUpdate, calculate_concurrency, collect_files,
     copy_files_with_options, decode_file_uri, errln, log_error, log_info,
-    normalize_path, outln, precreate_directories, repair_shell_argument,
+    normalize_path, outln, repair_shell_argument,
 };
 use std::path::{Path, PathBuf};
 use std::time::Instant;
@@ -220,8 +220,6 @@ pub async fn run_paste(
             if controller_clone.is_cancelled() {
                 return Ok(CopySummary::cancelled(all_files.len()));
             }
-
-            precreate_directories(&all_files).await?;
 
             // Bridge copy updates into the UI state.
             let progress_for_callback = progress_clone.clone();
@@ -432,9 +430,6 @@ async fn run_legacy(args: Args) -> anyhow::Result<()> {
     // Collect files, directories, and symlinks.
     let files = collect_files(&src, &dst).await?;
     outln!("Total items: {}", files.len());
-
-    // Pre-create destination folders.
-    precreate_directories(&files).await?;
 
     // Resolve concurrency.
     let concurrency = calculate_concurrency(args.concurrency);

@@ -131,7 +131,11 @@ When another folder contains a file with the same name, Paste offers
 **Replace**, **Skip** and **Keep Both**. Keep Both creates `report - Copy.txt`,
 then `report - Copy (2).txt`, and so on. Closing the prompt skips that item.
 **Apply to all remaining conflicts** lasts for this paste only. Existing folders
-merge and conflicts are resolved for the files inside. Pasting back into the
+merge and conflicts are resolved for the files inside. If a file and folder
+share a name, Skip leaves the affected branch alone and Keep Both renames
+the entire branch. Replace is disabled for these conflicts. The CLI overwrite
+policy reports a failure for the branch and continues with other items.
+Pasting back into the
 source folder still creates a new sibling automatically.
 
 A failed **Copy with mcopy** opens an error window. Concurrent selections
@@ -182,8 +186,8 @@ mcopy photos backup --on-conflict skip --no-progress
 2. The Paste entries in the file manager become visible.
 3. **Paste** validates the destination, then expands the selection into a flat
    copy plan.
-4. Destination directories are created up front.
-5. The progress window opens and the queue runs concurrently.
+4. Parent folders are prepared before their children, resolving type conflicts.
+5. The queue copies independent files concurrently.
 6. On success the copy session is consumed and the Paste entries hide again.
 
 ### Copy state

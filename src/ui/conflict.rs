@@ -165,7 +165,16 @@ impl Render for ConflictWindow {
                                             .text_sm()
                                             .font_weight(FontWeight::BOLD)
                                             .text_color(rgb(palette.title_text))
-                                            .child("File already exists"),
+                                            .child(
+                                                if self
+                                                    .request_info
+                                                    .type_mismatch
+                                                {
+                                                    "File and folder conflict"
+                                                } else {
+                                                    "File already exists"
+                                                },
+                                            ),
                                     )
                                     .child(
                                         div()
@@ -267,7 +276,7 @@ impl Render for ConflictWindow {
                         "conflict-replace",
                         "Replace",
                         ButtonTone::Primary,
-                        false,
+                        self.request_info.type_mismatch,
                         &palette,
                         on_replace,
                     )),
