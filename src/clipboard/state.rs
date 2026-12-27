@@ -16,7 +16,6 @@
 //! This module owns all of it: one atomically-written file, validated on read,
 //! consumed only on success, and guarded by a real lock.
 
-use crate::util::path::normalize_path;
 use crate::{log_debug, log_info, log_warn};
 use serde::{Deserialize, Serialize};
 use std::fs::{DirBuilder, OpenOptions};
@@ -310,8 +309,7 @@ impl ClipboardStore {
         session: SessionId,
         created: SystemTime,
     ) -> anyhow::Result<ClipboardState> {
-        let items: Vec<PathBuf> =
-            items.iter().cloned().map(normalize_path).collect();
+        let items = items.to_vec();
 
         if items.is_empty() {
             anyhow::bail!("No valid file paths were found to copy");
@@ -1014,6 +1012,38 @@ mod tests {
             staging.is_empty(),
             "temporary payload files leaked: {staging:?}"
         );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_paths_survive_storage_before_existence_checks() {
+        let fixture = fixture();
+        let items = vec![
+            PathBuf::from(r"\\server\share\dir"),
+            PathBuf::from(r"\\?\UNC\server\share\dir"),
+            PathBuf::from(r"C:\"),
+            PathBuf::from(r"\\?\C:\"),
+            PathBuf::from(format!(
+                r"\\?\C:\{}file.txt",
+                r"long name\".repeat(40)
+            )),
+        ];
+        fixture.store.store(&items).unwrap();
+        // Read the actual on-disk record without probing a fictional server.
+        let raw =
+            std::fs::read_to_string(fixture.store.payload_path()).unwrap();
+        let record = PayloadRecord::parse(&raw).unwrap();
+        assert_eq!(record.items, items);
+        assert!(record.items.iter().all(|path| path.is_absolute()));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn local_verbatim_path_survives_load() {
+        let fixture = fixture();
+        let source = make_file(&fixture, "source.txt").canonicalize().unwrap();
+        fixture.store.store(std::slice::from_ref(&source)).unwrap();
+        assert_eq!(fixture.store.load().items(), &[source]);
     }
 
     #[test]

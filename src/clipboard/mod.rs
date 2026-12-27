@@ -109,7 +109,7 @@ fn resolve_paths(paths: &[PathBuf]) -> Vec<PathBuf> {
         .map(decode_file_uri)
         .map(repair_shell_argument)
         .filter_map(|path| match path.canonicalize() {
-            Ok(resolved) => Some(normalize_path(resolved)),
+            Ok(resolved) => Some(resolved),
             Err(error) => {
                 log_warn!("skipping {}: {error}", path.display());
                 None
@@ -127,7 +127,7 @@ fn publish(state: &ClipboardState) {
     let text = state
         .items()
         .iter()
-        .map(|path| path.to_string_lossy().into_owned())
+        .map(|path| normalize_path(path.clone()).to_string_lossy().into_owned())
         .collect::<Vec<_>>()
         .join("\n");
 

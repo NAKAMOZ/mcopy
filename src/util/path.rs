@@ -88,18 +88,23 @@ fn hex_val(byte: u8) -> Option<u8> {
     }
 }
 
-/// Strip the Windows UNC path prefix (`\\?\C:\... -> C:\...`).
+/// Shorten Windows disk and network paths for display only. Keep device
+/// namespaces and non-Unicode paths intact. Filesystem I/O uses the original.
 pub fn normalize_path(path: PathBuf) -> PathBuf {
-    // Fast path: only convert to a string when the prefix is actually present,
-    // so the common (unprefixed) case allocates nothing.
-    if !path.as_os_str().as_encoded_bytes().starts_with(br"\\?\") {
-        return path;
+    #[cfg(windows)]
+    if let Some(rest) = path.to_str().and_then(|s| s.strip_prefix(r"\\?\")) {
+        if let Some(share) = rest.strip_prefix(r"UNC\") {
+            return PathBuf::from(format!(r"\\{share}"));
+        }
+        let bytes = rest.as_bytes();
+        if bytes.len() >= 3
+            && bytes[0].is_ascii_alphabetic()
+            && bytes[1..3] == *br":\"
+        {
+            return PathBuf::from(rest);
+        }
     }
-
-    match path.to_string_lossy().strip_prefix(r"\\?\") {
-        Some(stripped) => PathBuf::from(stripped),
-        None => path,
-    }
+    path
 }
 
 /// Repair a path mangled by Explorer's command-line quoting.
@@ -174,8 +179,19 @@ mod tests {
         assert!((4..=128).contains(&resolved), "got {resolved}");
     }
 
+    #[cfg(windows)]
     #[test]
-    fn normalize_strips_the_unc_prefix() {
+    fn verbatim_unc_display_keeps_the_network_root() {
+        let path = normalize_path(PathBuf::from(r"\\?\UNC\server\share\dir"));
+        assert_eq!(path, PathBuf::from(r"\\server\share\dir"));
+        assert!(path.is_absolute());
+        let device = PathBuf::from(r"\\?\Volume{guid}\dir");
+        assert_eq!(normalize_path(device.clone()), device);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn normalize_strips_the_verbatim_disk_prefix() {
         assert_eq!(
             normalize_path(PathBuf::from(r"\\?\C:\Users\me")),
             PathBuf::from(r"C:\Users\me")

@@ -118,6 +118,38 @@ fn locked_source_returns_failure_but_copies_other_files() {
     assert!(!dst.join("tree/b").exists());
 }
 
+/// Run with MCOPY_TEST_SHARE set to a writable UNC test directory.
+#[cfg(windows)]
+#[test]
+#[ignore = "requires a writable UNC test share in MCOPY_TEST_SHARE"]
+fn unc_copy_round_trip() {
+    use std::path::{Component, PathBuf, Prefix};
+    let share = PathBuf::from(std::env::var_os("MCOPY_TEST_SHARE").unwrap());
+    assert!(
+        matches!(share.components().next(), Some(Component::Prefix(prefix))
+        if matches!(prefix.kind(), Prefix::UNC(..) | Prefix::VerbatimUNC(..)))
+    );
+    let remote = tempfile::tempdir_in(share).unwrap();
+    let local = tempfile::tempdir().unwrap();
+    let input = local.path().join("sample.txt");
+    let output = local.path().join("out");
+    fs::write(&input, b"round trip").unwrap();
+    let network = remote.path().canonicalize().unwrap();
+    for (src, dst) in [
+        (input, network.clone()),
+        (network.join("sample.txt"), output.clone()),
+    ] {
+        let result = Command::new(env!("CARGO_BIN_EXE_mcopy"))
+            .arg(src)
+            .arg(dst)
+            .arg("--no-progress")
+            .output()
+            .unwrap();
+        assert!(result.status.success(), "{result:?}");
+    }
+    assert_eq!(fs::read(output.join("sample.txt")).unwrap(), b"round trip");
+}
+
 #[test]
 fn direct_copy_preserves_sources_when_output_would_be_an_ancestor() {
     let root = tempfile::tempdir().unwrap();

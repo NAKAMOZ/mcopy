@@ -5,9 +5,9 @@
 | Alan | Güncel durum |
 | --- | --- |
 | Son tamamlanan iş | H04 · Uzun kopyalamalarda tek yapıştırma kilidini koru |
-| Üzerinde çalışılan görev | H05 |
-| Sıradaki adım | **H05** · UNC yollarını koru ve pano kayıtlarını sına. |
-| Engel veya bekleyen karar | Yok |
+| Üzerinde çalışılan görev | H06 |
+| Sıradaki adım | **H06** · Tür çakışmalarını ilgili alt ağaca sınırla. |
+| Engel veya bekleyen karar | H05 · Gerçek bir test paylaşımında çift yönlü kopyalama bekleniyor. |
 
 Sürüm numaraları önerilen çalışma sırasını gösterir. Önce doğrulanan hataları ele al. Sonraki aşamalarda ölçümlere ve test sonuçlarına göre öncelikleri güncelle.
 
@@ -59,8 +59,8 @@ Sürüm numaraları önerilen çalışma sırasını gösterir. Önce doğrulana
   - [x] **Kabul** — İlk işlem canlıyken ikinci süreç bekletiliyor veya reddediliyor. Normal kapanma ve beklenmedik sonlanma sonrasında yeni işlem kilidi alabiliyor. Üçüncü süreç aktif kilidi aşamıyor.
 
 - [ ] **H05 · Yüksek · Windows ağ yollarını mutlak tut** · [Yol işlemleri](src/util/path.rs) · [Pano kaydı](src/clipboard/state.rs)
-  - [ ] `\\?\UNC\server\share\dir` girdisinin `UNC\server\share\dir` biçiminde göreli yola dönüştüğünü birim testine ekle.
-  - [ ] Dosya işlemlerinde özgün yolu koru. Görüntüleme için sadeleştirirken UNC ağ yollarını ve sürücü yollarını ayrı işle.
+  - [x] `\\?\UNC\server\share\dir` girdisinin `UNC\server\share\dir` biçiminde göreli yola dönüştüğünü birim testine ekle.
+  - [x] Dosya işlemlerinde özgün yolu koru. Görüntüleme için sadeleştirirken UNC ağ yollarını ve sürücü yollarını ayrı işle.
   - [ ] **Kabul** — Normal ve uzun UNC yolları, uzun sürücü yolları ve sürücü kökleri pano kaydı ve yeniden okuma sonrasında aynı konumu gösteriyor. Gerçek bir test paylaşımında kaynak ve hedef yönlerini ayrı ayrı dene.
 
 ### Çakışmalar, dosya özellikleri ve temizleme
@@ -240,6 +240,7 @@ Yeni kayıtları en üste ekle. Tarih veya commit, görev kimliği, doğrulama s
 
 | Tarih veya commit | Görev | Yapılan ve doğrulanan | Sonraki adım veya engel |
 | --- | --- | --- | --- |
+| 2026-12-27 | H05 | 179 test geçti. UNC, sürücü kökü ve uzun yol kayıtları korundu. Gerçek ağ paylaşımı bağlı olmadığı için `MCOPY_TEST_SHARE` kullanan `unc_copy_round_trip` testi beklemede. | H06 · Tür çakışmalarını ilgili alt ağaca sınırla. |
 | 2026-12-27 | H04 | 172 test geçti. Ayrı işlemdeki 3.700 saniye yaşlandırılan kilit ikinci ve üçüncü girişleri engelledi. Normal ve zorla kapanışta kilit serbest kaldı. Unix kilidi yerel olarak çalıştırılmadı. | H05 · UNC yollarını koru ve pano kayıtlarını sına. |
 | 2026-12-27 | H03 | Seçim işlem başında sabitlendi. 151 kitaplık ve 12 yapıştırma testi geçti. Sonradan eklenen B başarıda kaldı. İptal ve hatada A ve B birlikte korundu. | H04 · Uzun işlemler için işletim sistemi kilidi ve iki süreçli test ekle. |
 | 2026-12-27 | H02 | İki CLI regresyonu önce sıfır koduyla hatalı sonuç verdi. Düzeltme sonrası 173 test geçti. Kilitli dosya, tür çakışması, pencere durumu ve kısmi hata kapsandı. | H03 · Yapıştırmaya sonradan eklenen öğeleri koru. |

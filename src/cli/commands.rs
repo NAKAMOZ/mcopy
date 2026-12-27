@@ -130,7 +130,7 @@ pub fn run_status() -> anyhow::Result<()> {
     } else {
         outln!("{} item(s) ready to paste:", state.items().len());
         for item in state.items() {
-            outln!("  {}", item.display());
+            outln!("  {}", normalize_path(item.clone()).display());
         }
     }
     Ok(())
@@ -144,9 +144,8 @@ pub async fn run_paste(
     policy: Option<ConflictPolicy>,
 ) -> anyhow::Result<()> {
     // Decode file:// URIs (e.g. Nautilus's NAUTILUS_SCRIPT_CURRENT_URI), undo
-    // Explorer's command-line quoting artifact, then strip any Windows UNC
-    // verbatim prefix.
-    let target = normalize_path(repair_shell_argument(decode_file_uri(target)));
+    // Explorer's command-line quoting artifact and keep verbatim paths intact.
+    let target = repair_shell_argument(decode_file_uri(target));
 
     // Take the single-flight lock and read the validated sources together, so
     // two quick right-click Pastes cannot both proceed. The guard is held for
