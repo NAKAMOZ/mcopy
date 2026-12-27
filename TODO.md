@@ -4,9 +4,9 @@
 
 | Alan | Güncel durum |
 | --- | --- |
-| Son tamamlanan iş | Windows incelemesi ve sekiz hatanın yeniden üretilmesi |
-| Üzerinde çalışılan görev | Henüz bir düzeltmeye başlanmadı |
-| Sıradaki adım | **H01** · Kaynak içeriğinin değiştiğini gösteren otomatik testi yaz. |
+| Son tamamlanan iş | H01 · Kaynak klasörün kendi içine kopyalanmasını engelle |
+| Üzerinde çalışılan görev | H02 |
+| Sıradaki adım | **H02** · Kısmi hataları motor sonucuna ve çıkış koduna taşı. |
 | Engel veya bekleyen karar | Yok |
 
 Sürüm numaraları önerilen çalışma sırasını gösterir. Önce doğrulanan hataları ele al. Sonraki aşamalarda ölçümlere ve test sonuçlarına göre öncelikleri güncelle.
@@ -32,11 +32,11 @@ Sürüm numaraları önerilen çalışma sırasını gösterir. Önce doğrulana
 
 ### Önce kaynak verisini ve işlem sonucunu koru
 
-- [ ] **H01 · Kritik · Kaynak klasörün kendi içine kopyalanmasını engelle** · [Komutlar](src/cli/commands.rs) · [Yol denetimi](src/clipboard/mod.rs) · [CLI testleri](tests/cli_conflicts.rs)
-  - [ ] Geçici dizinde `tree/a` içine `top`, `tree/sub/tree/a` içine `original_nested` yaz. `mcopy tree tree/sub -j 1 --no-progress` çalıştığında ikinci içeriğin değiştiğini gösteren bir regresyon testi ekle.
-  - [ ] `run_legacy` ve `run_paste` için ortak hedef doğrulaması kullan. Denetimi klasör oluşturmadan, yazma iznini sınamadan ve kopya planını çıkarmadan önce çalıştır.
-  - [ ] Eksik hedefleri en yakın mevcut üst dizinden çöz. `..` ve sembolik bağlantı üzerinden kaynak ağacına dönen yolları da denetle. Çoklu seçimde her kaynağı kontrol et.
-  - [ ] **Kabul** — Kaynağın kendisi ve mevcut veya eksik alt dizinleri hedef olduğunda işlem reddediliyor. İki özgün içerik de değişmiyor, yeni dizin oluşmuyor. Kaynağı üst dizinine yapıştırmak hâlâ `- Copy` adlı kopya oluşturuyor.
+- [x] **H01 · Kritik · Kaynak klasörün kendi içine kopyalanmasını engelle** · [Komutlar](src/cli/commands.rs) · [Yol denetimi](src/clipboard/mod.rs) · [CLI testleri](tests/cli_conflicts.rs)
+  - [x] Geçici dizinde `tree/a` içine `top`, `tree/sub/tree/a` içine `original_nested` yaz. `mcopy tree tree/sub -j 1 --no-progress` çalıştığında ikinci içeriğin değiştiğini gösteren bir regresyon testi ekle.
+  - [x] `run_legacy` ve `run_paste` için ortak hedef doğrulaması kullan. Denetimi klasör oluşturmadan, yazma iznini sınamadan ve kopya planını çıkarmadan önce çalıştır.
+  - [x] Eksik hedefleri en yakın mevcut üst dizinden çöz. `..` ve sembolik bağlantı üzerinden kaynak ağacına dönen yolları da denetle. Çoklu seçimde her kaynağı kontrol et.
+  - [x] **Kabul** — Kaynağın kendisi ve mevcut veya eksik alt dizinleri hedef olduğunda işlem reddediliyor. İki özgün içerik de değişmiyor, yeni dizin oluşmuyor. Kaynağı üst dizinine yapıştırmak hâlâ `- Copy` adlı kopya oluşturuyor.
 
 - [ ] **H02 · Yüksek · Eksik kopyanın başarı bildirmesini önle** · [Motor](src/copy/mod.rs) · [Komutlar](src/cli/commands.rs) · [Pencere](src/ui/progress/mod.rs) · [İşlem testleri](tests/paste_lifecycle.rs)
   - [ ] İki dosyadan birini okumaya kilitle. Ayrıca tek dosyanın hedefte aynı adlı klasörle çakıştığı durumu sına. Her iki testi ilerleme göstergesi açıkken ve `--no-progress` ile çalıştır.
@@ -240,4 +240,5 @@ Yeni kayıtları en üste ekle. Tarih veya commit, görev kimliği, doğrulama s
 
 | Tarih veya commit | Görev | Yapılan ve doğrulanan | Sonraki adım veya engel |
 | --- | --- | --- | --- |
+| 2026-12-27 | H01 | Regresyon testi önce özgün içeriğin değiştiğini gösterdi. Ortak doğrulamadan sonra Windows’ta 150 kitaplık, 7 komut ve 2 CLI testi geçti. Unix bağlantı testi CI’da çalışacak. | H02 · Kısmi hataları motor sonucuna ve çıkış koduna taşı. |
 | `0fd6558` | İlk inceleme | Windows x64, Rust 1.99.1. Biçim ve iki Clippy denetimi geçti. Standart yapıda 178, Store özellikli yapıda 146 test geçti. Ek denemelerde H01–H08 yeniden üretildi. | H01 regresyon testini yaz. Grafik arayüz, kurulu MSIX, gerçek ağ paylaşımı, canlı güncelleme, Linux ve macOS henüz sınanmadı. |

@@ -35,3 +35,65 @@ fn direct_copy_honors_conflict_flags_with_and_without_progress() {
     }
     assert_eq!(fs::read(&src).unwrap(), b"new");
 }
+
+#[test]
+fn direct_copy_rejects_nested_destinations_before_writing() {
+    let root = tempfile::tempdir().unwrap();
+    let src = root.path().join("tree");
+    fs::create_dir_all(src.join("sub/tree")).unwrap();
+    fs::write(src.join("a"), b"top").unwrap();
+    fs::write(src.join("sub/tree/a"), b"original_nested").unwrap();
+
+    for target in ["tree/sub", "tree", "tree/sub/../missing/new"] {
+        let result = Command::new(env!("CARGO_BIN_EXE_mcopy"))
+            .current_dir(root.path())
+            .args(["tree", target, "-j", "1", "--no-progress"])
+            .output()
+            .unwrap();
+        assert_eq!(fs::read(src.join("a")).unwrap(), b"top");
+        assert_eq!(
+            fs::read(src.join("sub/tree/a")).unwrap(),
+            b"original_nested"
+        );
+        assert!(!result.status.success(), "{target}");
+        assert!(!src.join("missing").exists());
+        assert!(!src.join("sub/tree/sub").exists());
+    }
+    let result = Command::new(env!("CARGO_BIN_EXE_mcopy"))
+        .current_dir(root.path())
+        .args(["tree", ".", "--no-progress"])
+        .output()
+        .unwrap();
+    assert!(result.status.success(), "{result:?}");
+    assert_eq!(
+        fs::read(root.path().join("tree - Copy/sub/tree/a")).unwrap(),
+        b"original_nested"
+    );
+}
+
+#[test]
+fn direct_copy_preserves_sources_when_output_would_be_an_ancestor() {
+    let root = tempfile::tempdir().unwrap();
+    let src = root.path().join("tree/tree");
+    fs::create_dir_all(src.join("tree")).unwrap();
+    fs::write(src.join("a"), b"top").unwrap();
+    fs::write(src.join("tree/a"), b"inner").unwrap();
+    let result = Command::new(env!("CARGO_BIN_EXE_mcopy"))
+        .current_dir(root.path())
+        .args(["tree/tree", ".", "-j", "1"])
+        .output()
+        .unwrap();
+    assert!(!result.status.success());
+    assert_eq!(fs::read(src.join("a")).unwrap(), b"top");
+    let result = Command::new(env!("CARGO_BIN_EXE_mcopy"))
+        .current_dir(&src)
+        .args([".", "..", "-j", "1"])
+        .output()
+        .unwrap();
+    assert!(result.status.success(), "{result:?}");
+    assert_eq!(fs::read(src.join("a")).unwrap(), b"top");
+    assert_eq!(
+        fs::read(root.path().join("tree/tree - Copy/tree/a")).unwrap(),
+        b"inner"
+    );
+}

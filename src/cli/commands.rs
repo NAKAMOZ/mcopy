@@ -294,6 +294,13 @@ fn validate_destination(
     target: &Path,
     sources: &[PathBuf],
 ) -> anyhow::Result<()> {
+    if clipboard::try_target_is_inside_sources(target, sources)? {
+        anyhow::bail!(
+            "Cannot paste a folder into itself: {}",
+            target.display()
+        );
+    }
+
     if target.exists() {
         if !target.is_dir() {
             anyhow::bail!(
@@ -327,13 +334,6 @@ fn validate_destination(
                 describe_io_error(&error)
             );
         },
-    }
-
-    if clipboard::target_is_inside_sources(target, sources) {
-        anyhow::bail!(
-            "Cannot paste a folder into itself: {}",
-            target.display()
-        );
     }
 
     Ok(())
@@ -438,17 +438,25 @@ async fn run_legacy(args: Args) -> anyhow::Result<()> {
         );
     }
     let resolver = ConflictResolver::new(policy);
-    let src = args
+    let mut src = args
         .src
         .ok_or_else(|| anyhow::anyhow!("Source folder is required"))?;
     let dst = args
         .dst
         .ok_or_else(|| anyhow::anyhow!("Target folder is required"))?;
 
+    // "." and ".." refer to named folders too. Only volume roots should
+    // cause the source's contents to go directly into the target.
+    if src.file_name().is_none() {
+        src = src.canonicalize()?;
+    }
+
     outln!("Source: {:?}", src);
     outln!("Target: {:?}", dst);
 
     let start = Instant::now();
+
+    validate_destination(&dst, std::slice::from_ref(&src))?;
 
     // Collect files, directories, and symlinks.
     let files = collect_files(&src, &dst).await?;
@@ -583,5 +591,38 @@ mod tests {
 
         let err = validate_destination(&inside, &[source]).unwrap_err();
         assert!(err.to_string().contains("into itself"));
+    }
+
+    #[test]
+    fn validate_destination_rejects_missing_child_of_any_source_before_creation()
+     {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("tree");
+        std::fs::create_dir(&source).unwrap();
+        let target = source.join("absent/child");
+        let sibling = dir.path().join("sibling");
+        std::fs::create_dir(&sibling).unwrap();
+        let err = validate_destination(&target, &[sibling, source.clone()])
+            .unwrap_err();
+        assert!(err.to_string().contains("into itself"));
+        assert!(!source.join("absent").exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn validate_destination_resolves_a_link_before_creating_missing_children() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("tree");
+        std::fs::create_dir(&source).unwrap();
+        let link = dir.path().join("link");
+        std::os::unix::fs::symlink(&source, &link).unwrap();
+        assert!(
+            validate_destination(
+                &link.join("new"),
+                std::slice::from_ref(&source)
+            )
+            .is_err()
+        );
+        assert!(!source.join("new").exists());
     }
 }

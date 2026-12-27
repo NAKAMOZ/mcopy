@@ -185,15 +185,55 @@ pub fn resync_paste_visibility() {
 /// Comparison is on canonicalized paths so `..` segments and symlinks cannot be
 /// used to slip past the check.
 pub fn target_is_inside_sources(target: &Path, sources: &[PathBuf]) -> bool {
-    let Ok(target) = target.canonicalize() else {
-        return false;
-    };
+    try_target_is_inside_sources(target, sources).unwrap_or(true)
+}
 
-    sources.iter().any(|source| {
-        source
-            .canonicalize()
-            .is_ok_and(|source| target.starts_with(&source))
-    })
+/// Resolve the nearest existing directory before creating anything. A missing
+/// suffix of normal names cannot contain an already existing source.
+pub fn try_target_is_inside_sources(
+    target: &Path,
+    sources: &[PathBuf],
+) -> std::io::Result<bool> {
+    let mut ancestor = std::path::absolute(target)?;
+    let resolved = loop {
+        match ancestor.canonicalize() {
+            Ok(path) => break path,
+            Err(error)
+                if error.kind() == std::io::ErrorKind::NotFound
+                    && ancestor.file_name().is_some() =>
+            {
+                // Do not walk past a dangling link as if it were a missing directory.
+                match ancestor.symlink_metadata() {
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                        ancestor.pop();
+                    },
+                    _ => return Err(error),
+                }
+            },
+            Err(error) => return Err(error),
+        }
+    };
+    for source in sources {
+        // Direct copies reproduce a symlink itself, including a dangling one.
+        if !source.symlink_metadata()?.is_dir() {
+            continue;
+        }
+        let canonical = source.canonicalize()?;
+        if resolved.starts_with(&canonical) {
+            return Ok(true);
+        }
+        // An existing output folder can itself contain the source, e.g.
+        // copying tree/tree into ".". An exact match gets a - Copy sibling.
+        if let Some(name) = source.file_name() {
+            let output = target.join(name);
+            if let Ok(root) = output.canonicalize() {
+                if root != canonical && canonical.starts_with(root) {
+                    return Ok(true);
+                }
+            }
+        }
+    }
+    Ok(false)
 }
 
 #[cfg(test)]
