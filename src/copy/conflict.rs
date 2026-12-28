@@ -62,6 +62,14 @@ pub struct ConflictResolver {
 }
 
 impl ConflictResolver {
+    /// A retry must not silently reuse a previous "Replace all" decision.
+    pub fn fresh_attempt(&self) -> Self {
+        Self {
+            apply_all: Arc::default(),
+            ..self.clone()
+        }
+    }
+
     pub fn new(policy: ConflictPolicy) -> Self {
         Self {
             policy,

@@ -124,7 +124,14 @@ impl DirectoryPlan {
                     matches!(item.kind, CopyItemKind::Directory),
                 ) {
                     Some(ItemOutcome::Skipped) => summary.skipped += 1,
-                    Some(ItemOutcome::Failed(..)) => summary.failed += 1,
+                    Some(ItemOutcome::Failed(kind, reason)) => {
+                        summary.failed += 1;
+                        summary.failures.push(super::CopyFailure::new(
+                            item.clone(),
+                            kind,
+                            reason,
+                        ));
+                    },
                     _ => {},
                 }
             }

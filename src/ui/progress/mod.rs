@@ -191,14 +191,21 @@ impl Render for ProgressWindow {
 
         let pause_controller = self.controller.clone();
         let pause_progress = self.progress.clone();
+        let retry = snapshot.is_terminal() && !snapshot.details.is_empty();
         let primary_button = action_button(
             "pause-copy",
-            visual.primary_label,
+            if retry {
+                "Retry failed"
+            } else {
+                visual.primary_label
+            },
             visual.primary_tone,
-            pause_disabled,
+            !retry && pause_disabled,
             &palette,
             move |_, window, _| {
-                if pause_controller.is_paused() {
+                if retry {
+                    pause_progress.request_retry();
+                } else if pause_controller.is_paused() {
                     pause_controller.resume();
                     pause_progress.set_paused(false);
                 } else {
@@ -272,40 +279,74 @@ impl Render for ProgressWindow {
                     .justify_between()
                     .px_6()
                     .py_5()
-                    .child(drag_region(
+                    .child(if retry {
                         div()
                             .w_full()
                             .flex()
                             .flex_col()
-                            .gap_3()
-                            .child(header_row(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap_2()
-                                    .child(brand_mark(&palette))
-                                    .child(status_text(
-                                        visual.status_label.to_string(),
-                                        visual.status_color,
-                                    )),
-                                counter_display(
-                                    snapshot.processed_files(),
-                                    snapshot.total_files,
-                                    visual.counter_primary_color,
-                                    visual.counter_secondary_color,
+                            .gap_1()
+                            .child(drag_region(status_text(
+                                format!(
+                                    "{} failed · {} copied · {} skipped",
+                                    snapshot.failed_files,
+                                    snapshot.completed_files,
+                                    snapshot.skipped_files
                                 ),
-                            ))
-                            .child(progress_bar(
-                                snapshot.percent(),
-                                visual.progress_fill,
-                                &palette,
-                            ))
-                            .child(file_name_row(
-                                file_display,
-                                stats_display,
-                                &palette,
-                            )),
-                    ))
+                                palette.error_text,
+                            )))
+                            .child(
+                                div()
+                                    .id("copy-failures")
+                                    .h(px(62.))
+                                    .overflow_scroll()
+                                    .text_xs()
+                                    .text_color(rgb(palette.muted_text))
+                                    .children(snapshot.details.iter().map(
+                                        |detail| {
+                                            div()
+                                                .whitespace_nowrap()
+                                                .child(detail.clone())
+                                        },
+                                    )),
+                            )
+                            .into_any_element()
+                    } else {
+                        drag_region(
+                            div()
+                                .w_full()
+                                .flex()
+                                .flex_col()
+                                .gap_3()
+                                .child(header_row(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap_2()
+                                        .child(brand_mark(&palette))
+                                        .child(status_text(
+                                            visual.status_label.to_string(),
+                                            visual.status_color,
+                                        )),
+                                    counter_display(
+                                        snapshot.processed_files(),
+                                        snapshot.total_files,
+                                        visual.counter_primary_color,
+                                        visual.counter_secondary_color,
+                                    ),
+                                ))
+                                .child(progress_bar(
+                                    snapshot.percent(),
+                                    visual.progress_fill,
+                                    &palette,
+                                ))
+                                .child(file_name_row(
+                                    file_display,
+                                    stats_display,
+                                    &palette,
+                                )),
+                        )
+                        .into_any_element()
+                    })
                     .child(message_banner(
                         failure.unwrap_or_default(),
                         failure_is_error,

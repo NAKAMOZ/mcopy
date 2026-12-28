@@ -3,6 +3,7 @@ mod controller;
 mod directories;
 mod error;
 mod progress;
+mod retry;
 mod walk;
 
 pub use conflict::{
@@ -12,6 +13,7 @@ pub use conflict::{
 pub use controller::CopyController;
 pub use error::CopyErrorKind;
 pub use progress::{ProgressCallback, ProgressPhase, ProgressUpdate};
+pub use retry::CopyFailure;
 pub use walk::{
     CopyItem, CopyItemKind, collect_files, collect_files_with_control,
     precreate_directories, unique_copy_destination,
@@ -37,11 +39,12 @@ const COPY_BUFFER_SIZE: usize = 256 * 1024;
 const CHUNK_REPORT_INTERVAL: u64 = 1024 * 1024;
 
 /// Final counts include directories and are available without a progress callback.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct CopySummary {
     pub copied: usize,
     pub skipped: usize,
     pub failed: usize,
+    pub failures: Vec<CopyFailure>,
     pub cancelled: usize,
     /// A cancel may arrive while the last non-interruptible write is finishing.
     pub was_cancelled: bool,
@@ -68,11 +71,15 @@ impl CopySummary {
                 "Copy incomplete"
             };
             anyhow::bail!(
-                "{status}: {} copied, {} skipped, {} failed, {} cancelled",
+                "{status}: {} copied, {} skipped, {} failed, {} cancelled{}",
                 self.copied,
                 self.skipped,
                 self.failed,
-                self.cancelled
+                self.cancelled,
+                self.failures
+                    .iter()
+                    .map(|f| format!("\n{f}"))
+                    .collect::<String>()
             );
         }
         Ok(())
@@ -185,8 +192,11 @@ pub async fn copy_files_with_options(
 
             let outcome = match blocked {
                 Some(outcome) => outcome,
-                None => copy_item(&item, &control, &conflict, &on_chunk).await,
+                None => {
+                    copy_item(&mut item, &control, &conflict, &on_chunk).await
+                },
             };
+            let mut failure = None;
             let (phase, file_bytes, error) = match outcome {
                 ItemOutcome::Copied(bytes) => {
                     (ProgressPhase::Finished, bytes, None)
@@ -202,6 +212,7 @@ pub async fn copy_files_with_options(
                         item.dst.display(),
                     );
 
+                    failure = Some(CopyFailure::new(item, kind, message));
                     (ProgressPhase::Failed, 0, Some(kind))
                 },
             };
@@ -216,15 +227,18 @@ pub async fn copy_files_with_options(
                     error,
                 });
             }
-            Some(phase)
+            Some((phase, failure))
         }
     }))
     .buffer_unordered(concurrency.max(1))
     .for_each(|phase| {
         match phase {
-            Some(ProgressPhase::Finished) => summary.copied += 1,
-            Some(ProgressPhase::Skipped) => summary.skipped += 1,
-            Some(ProgressPhase::Failed) => summary.failed += 1,
+            Some((ProgressPhase::Finished, _)) => summary.copied += 1,
+            Some((ProgressPhase::Skipped, _)) => summary.skipped += 1,
+            Some((ProgressPhase::Failed, Some(failure))) => {
+                summary.failed += 1;
+                summary.failures.push(failure);
+            },
             None => summary.cancelled += 1,
             _ => unreachable!("only terminal phases reach the summary"),
         }
@@ -237,7 +251,7 @@ pub async fn copy_files_with_options(
 }
 
 async fn copy_item(
-    item: &CopyItem,
+    item: &mut CopyItem,
     control: &CopyController,
     conflict: &ConflictResolver,
     on_chunk: &(dyn Fn(u64) + Sync),
@@ -261,16 +275,17 @@ fn failed(e: std::io::Error) -> ItemOutcome {
 // Reserve new paths exclusively. Two workers may have the same basename or
 // choose the same " - Copy" sibling before either has begun writing.
 async fn copy_leaf(
-    item: &CopyItem,
+    item: &mut CopyItem,
     control: &CopyController,
     conflict: &ConflictResolver,
     on_chunk: &(dyn Fn(u64) + Sync),
 ) -> std::io::Result<ItemOutcome> {
     use std::io::ErrorKind;
-    let mut dst = item.dst.clone();
+    let original = item.dst.clone();
     let mut rename = false;
     loop {
-        let existing = match fs::symlink_metadata(&dst).await {
+        let dst = &item.dst;
+        let existing = match fs::symlink_metadata(dst).await {
             Ok(meta) => Some(meta),
             Err(e) if e.kind() == ErrorKind::NotFound => None,
             Err(e) => return Err(e),
@@ -279,7 +294,7 @@ async fn copy_leaf(
             let type_mismatch = meta.is_dir();
             let action = tokio::select! {
                 _ = control.cancelled() => return Ok(ItemOutcome::Cancelled),
-                decision = conflict.resolve_for(&item.src, &dst, type_mismatch) => decision,
+                decision = conflict.resolve_for(&item.src, dst, type_mismatch) => decision,
             };
             if !control.wait_until_resumed().await {
                 return Ok(ItemOutcome::Cancelled);
@@ -306,19 +321,19 @@ async fn copy_leaf(
                         return Ok(ItemOutcome::Cancelled);
                     }
                     if matches!(outcome, ItemOutcome::Copied(_)) {
-                        fs::rename(&path, &dst).await?;
+                        fs::rename(&path, dst).await?;
                     }
                     return Ok(outcome);
                 },
             }
         }
         if rename {
-            dst = unique_copy_destination(&item.dst, false);
+            item.dst = unique_copy_destination(&original, false);
         }
         if control.is_cancelled() {
             return Ok(ItemOutcome::Cancelled);
         }
-        match write_new(item, &dst, control, on_chunk).await {
+        match write_new(item, &item.dst, control, on_chunk).await {
             Err(e) if e.kind() == ErrorKind::AlreadyExists => continue,
             result => return result,
         }

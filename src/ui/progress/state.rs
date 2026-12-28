@@ -21,6 +21,7 @@ enum TerminalState {
 /// active elapsed timing, and the terminal markers); counters live in lock-free
 /// atomics alongside.
 struct CopyProgressShared {
+    details: Arc<[String]>,
     current_file: String,
     terminal_state: Option<TerminalState>,
     terminal_since: Option<Instant>,
@@ -34,6 +35,7 @@ struct CopyProgressShared {
 }
 
 struct CopyProgressInner {
+    retry: Notify,
     completed_files: AtomicUsize,
     skipped_files: AtomicUsize,
     failed_files: AtomicUsize,
@@ -71,6 +73,7 @@ fn saturating_dec(counter: &AtomicUsize) {
 
 #[derive(Clone)]
 pub(crate) struct CopyProgressSnapshot {
+    pub details: Arc<[String]>,
     pub current_file: String,
     pub completed_files: usize,
     pub skipped_files: usize,
@@ -98,6 +101,7 @@ impl CopyProgress {
     pub fn with_totals(total_files: usize, total_bytes: u64) -> Self {
         Self {
             inner: Arc::new(CopyProgressInner {
+                retry: Notify::new(),
                 completed_files: AtomicUsize::new(0),
                 skipped_files: AtomicUsize::new(0),
                 failed_files: AtomicUsize::new(0),
@@ -107,6 +111,7 @@ impl CopyProgress {
                 skipped_bytes: AtomicU64::new(0),
                 total_bytes: AtomicU64::new(total_bytes),
                 shared: Mutex::new(CopyProgressShared {
+                    details: Arc::default(),
                     current_file: String::new(),
                     terminal_state: None,
                     terminal_since: None,
@@ -241,6 +246,11 @@ impl CopyProgress {
     }
 
     pub fn finish(&self, summary: CopySummary) {
+        if !summary.was_cancelled && !summary.failures.is_empty() {
+            let details =
+                summary.failures.iter().map(ToString::to_string).collect();
+            self.inner.shared.lock().unwrap().details = details;
+        }
         self.inner
             .completed_files
             .store(summary.copied, Ordering::Relaxed);
@@ -255,6 +265,40 @@ impl CopyProgress {
         } else {
             self.complete();
         }
+    }
+
+    pub async fn retry_requested(&self) {
+        self.inner.retry.notified().await;
+    }
+
+    pub(super) fn request_retry(&self) {
+        let mut shared = self.inner.shared.lock().unwrap();
+        if shared.details.is_empty() || shared.terminal_state.is_none() {
+            return;
+        }
+        shared.details = Arc::default();
+        shared.terminal_since = None;
+        shared.terminal_state = None;
+        shared.dominant_error = None;
+        shared.current_file.clear();
+        shared.accumulated_active = Duration::ZERO;
+        for count in [
+            &self.inner.failed_files,
+            &self.inner.completed_files,
+            &self.inner.skipped_files,
+            &self.inner.total_files,
+        ] {
+            count.store(0, Ordering::Relaxed);
+        }
+        for bytes in [
+            &self.inner.total_bytes,
+            &self.inner.skipped_bytes,
+            &self.inner.copied_bytes,
+        ] {
+            bytes.store(0, Ordering::Relaxed);
+        }
+        self.inner.retry.notify_one();
+        self.inner.notify.notify_waiters();
     }
 
     pub fn complete(&self) {
@@ -319,6 +363,7 @@ impl CopyProgress {
             matches!(shared.terminal_state, Some(TerminalState::Failed(_)));
 
         CopyProgressSnapshot {
+            details: shared.details.clone(),
             current_file: shared.current_file.clone(),
             completed_files,
             skipped_files: self.inner.skipped_files.load(Ordering::Relaxed),

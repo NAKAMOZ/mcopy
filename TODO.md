@@ -4,9 +4,9 @@
 
 | Alan | Güncel durum |
 | --- | --- |
-| Son tamamlanan iş | R09 · Bağımlılık uyumluluk uyarısını gider |
+| Son tamamlanan iş | F01 · Yalnızca başarısız öğeleri yeniden dene |
 | Üzerinde çalışılan görev | Yok |
-| Sıradaki adım | **F01** · Yalnızca başarısız öğeleri yeniden dene. |
+| Sıradaki adım | **F02** · İsteğe bağlı dosya bütünlüğü denetimi ekle. |
 | Engel veya bekleyen karar | H05 · Gerçek ağ paylaşımında çift yönlü kopyalama testi kullanıcı isteğiyle beklemede. |
 
 Sürüm numaraları önerilen çalışma sırasını gösterir. Önce doğrulanan hataları ele al. Sonraki aşamalarda ölçümlere ve test sonuçlarına göre öncelikleri güncelle.
@@ -141,10 +141,10 @@ Bu bölümdeki maddeler kod incelemesinden geliyor. Önce ilgili ortamda davran�
 
 **Hedef** — Küçük bir hata yüzünden büyük aktarımı tekrarlamayı önlemek ve yoğun iş yüklerinde performansı ölçerek iyileştirmek.
 
-- [ ] **F01 · Yalnızca başarısız öğeleri yeniden dene** · H02, H06 ve R02 sonrasında · [İlerleme penceresi](src/ui/progress/mod.rs)
-  - [ ] Başarısız öğeler için kaynak, hedef ve hata nedenini işlem sonucunda tut. Kullanıcının bilerek atladığı öğeleri ayır.
-  - [ ] Hata özetine ayrıntılı liste ve “Yalnızca başarısızları yeniden dene” eylemi ekle. Yeniden denemeden önce hedefteki değişiklikleri kontrol et.
-  - [ ] **Kabul** — Bir başarılı, bir kilitli ve bir atlanmış dosya içeren testte kilit kalkınca yalnızca başarısız dosya yazılıyor. Başarılı dosya için yeniden çakışma sorulmuyor.
+- [x] **F01 · Yalnızca başarısız öğeleri yeniden dene** · H02, H06 ve R02 sonrasında · [İlerleme penceresi](src/ui/progress/mod.rs)
+  - [x] Başarısız öğeler için kaynak, hedef ve hata nedenini işlem sonucunda tut. Kullanıcının bilerek atladığı öğeleri ayır.
+  - [x] Hata özetine ayrıntılı liste ve “Yalnızca başarısızları yeniden dene” eylemi ekle. Yeniden denemeden önce hedefteki değişiklikleri kontrol et.
+  - [x] **Kabul** — Bir başarılı, bir kilitli ve bir atlanmış dosya içeren testte kilit kalkınca yalnızca başarısız dosya yazılıyor. Başarılı dosya için yeniden çakışma sorulmuyor.
 
 - [ ] **P01 · Tekrarlanabilir performans ölçümü oluştur** · [Kopyalama motoru](src/copy/mod.rs)
   - [ ] Çok sayıda küçük dosya, az sayıda büyük dosya ve derin dizinler için tekrar üretilebilir örnekler hazırla. SSD, HDD ve ağ paylaşımı sonuçlarını ayrı kaydet.
@@ -243,6 +243,7 @@ Yeni kayıtları en üste ekle. Tarih veya commit, görev kimliği, doğrulama s
 
 | Tarih veya commit | Görev | Yapılan ve doğrulanan | Sonraki adım veya engel |
 | --- | --- | --- | --- |
+| 2026-12-28 | F01 | Windows’ta 198 test ve Clippy geçti. Kilit kalkınca yalnızca başarısız dosya yazıldı. Düzenlenmiş başarılı çıktı ve bilerek atlanan dosya korundu. Sonradan oluşan çakışma tekrar değerlendirildi. | F02 · Kaynak değişimini ve bozuk çıktıyı ayır. |
 | 2026-12-28 | R09 | `cargo tree` ve `cargo report future-incompatibilities` ile E0365, GPUI 0.2.2 → StackSafe 0.1.4 → proc-macro-error2 2.0.1 zincirinde doğrulandı. Uyumlu güncelleme bulunmadı. Ayrı GPUI 0.3 denemesi pencere API’sinde değişiklik gerektirdi. [Uyumluluk katmanı](compat/stacksafe-macro/src/lib.rs) aynı çağrıları üreten yayımlanmış 1.0.3 makrosunu kullanıyor. İki Windows yapısında da `--future-incompat-report` sıfır bağımlılık bildirdi. | GPUI, StackSafe 0.1’i bıraktığında yerel Cargo yamasını kaldır ve testleri tekrarla. |
 | 2026-12-28 | R08 | Rust 1.85.0 kilitli derlemede `ar_archive_writer 0.5.1` içindeki zincirli `let` koşullarında E0658 verdi. Projedeki yol kodu da bu sözdizimini kullanıyor. Rust 1.88.0 ile Windows’ta iki yapılandırmanın `check --all-targets` ve `build` denetimleri, Linux’ta menü testleri ve AppImage derlemesi geçti. | CI, Windows’ta iki yapılandırmayı 1.88.0 ile denetliyor. Üç platformda kararlı Rust testleri sürüyor. |
 | 2026-12-28 | R07 | Saniyede bir bayt gönderen yerel sunucuda eski istemci 6,03 saniyede durdu. Yeni indirme 7,06 saniyede doğrulandı. Sorgu toplam 6 saniye, indirme bağlantısı 10 saniye ve her veri bekleme süresi 30 saniye ile sınırlı. Takılan paket ve sağlama toplamı istekleri kısa test zaman aşımıyla sonlandı. Hatalı paket temizlendi, önceki dosya korundu. | Store yapısı güncelleme modülünü derlemiyor. Canlı kurulum yapılmadı. |

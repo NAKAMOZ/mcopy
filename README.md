@@ -132,7 +132,9 @@ Cancel controls. It appears in the taskbar, Dock or window switcher, so you can
 minimize it and come back to it during a long copy.
 
 When the copy finishes cleanly the window closes itself. If any items failed it
-stays open and names the reason.
+stays open and lists each failed source, destination and reason. Choose
+**Retry failed** after fixing the problem. mcopy rechecks conflicts and only
+retries failed items. Successful copies and intentional skips stay untouched.
 
 When another folder contains a file with the same name, Paste offers
 **Replace**, **Skip** and **Keep Both**. Keep Both creates `report - Copy.txt`,

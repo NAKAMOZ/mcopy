@@ -78,7 +78,7 @@ fn settle(
     state: &ClipboardState,
     outcome: &CopySummary,
 ) {
-    let result = store.settle_paste(state, *outcome);
+    let result = store.settle_paste(state, outcome.clone());
     assert_eq!(result.is_ok(), outcome.succeeded());
 }
 

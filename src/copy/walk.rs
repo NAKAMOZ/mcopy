@@ -6,7 +6,7 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use tokio::fs;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CopyItem {
     pub src: PathBuf,
     pub dst: PathBuf,
@@ -15,7 +15,7 @@ pub struct CopyItem {
     pub size: u64,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CopyItemKind {
     File,
     Directory,
@@ -82,7 +82,7 @@ impl CopyItem {
         )
     }
 
-    fn unreadable(
+    pub(super) fn unreadable(
         src: PathBuf,
         dst: PathBuf,
         error_kind: CopyErrorKind,
@@ -140,6 +140,15 @@ pub async fn collect_files_with_control(
         dst_path = free;
     }
 
+    collect_at(src_root, dst_path, metadata, control).await
+}
+
+pub(super) async fn collect_at(
+    src_root: &Path,
+    dst_path: PathBuf,
+    metadata: std::fs::Metadata,
+    control: &CopyController,
+) -> anyhow::Result<Vec<CopyItem>> {
     if control.is_cancelled() {
         return Ok(Vec::new());
     }
@@ -329,7 +338,7 @@ async fn read_dir_contents(
             Err(error) => {
                 items.push(CopyItem::unreadable(
                     entry_path,
-                    dst.clone(),
+                    dst.join(entry.file_name()),
                     CopyErrorKind::classify(&error),
                     error.to_string(),
                 ));

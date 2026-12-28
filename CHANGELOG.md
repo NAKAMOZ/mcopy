@@ -4,6 +4,10 @@ All notable user-facing changes to this project are documented in this file.
 
 ## [Unreleased]
 
+### Added
+
+- Inspect failed paths in the progress window and retry just those items.
+
 ### Fixed
 
 - Repair missing file manager entries and stale executable paths on standalone

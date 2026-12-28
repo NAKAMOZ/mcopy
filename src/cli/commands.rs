@@ -190,6 +190,7 @@ pub async fn run_paste(
 
     // GPUI must be constructed on the main thread on macOS. Keep the UI on the
     // current thread and run discovery + copying on Tokio worker threads.
+    let (dismiss, mut dismissed) = tokio::sync::oneshot::channel::<()>();
     let copy_task = tokio::spawn(async move {
         let result: anyhow::Result<CopySummary> = async {
             let sources = selection.items();
@@ -214,47 +215,65 @@ pub async fn run_paste(
             if controller_clone.is_cancelled() {
                 return Ok(CopySummary::cancelled(source_count));
             }
-            let all_files: Vec<_> = per_source.into_iter().flatten().collect();
+            let mut all_files: Vec<_> =
+                per_source.into_iter().flatten().collect();
             if all_files.is_empty() {
                 anyhow::bail!("{}", PasteRefusal::NothingToPaste.message());
             }
 
-            let total_bytes: u64 = all_files.iter().map(|item| item.size).sum();
-            progress_clone.set_totals(all_files.len(), total_bytes);
+            loop {
+                let total_bytes: u64 =
+                    all_files.iter().map(|item| item.size).sum();
+                progress_clone.set_totals(all_files.len(), total_bytes);
 
-            log_info!(
-                "pasting {} item(s) ({} bytes) from {} source(s) into {}",
-                all_files.len(),
-                total_bytes,
-                source_count,
-                target.display()
-            );
+                log_info!(
+                    "pasting {} item(s) ({} bytes) from {} source(s) into {}",
+                    all_files.len(),
+                    total_bytes,
+                    source_count,
+                    target.display()
+                );
 
-            if controller_clone.is_cancelled() {
-                return Ok(CopySummary::cancelled(all_files.len()));
+                if controller_clone.is_cancelled() {
+                    return Ok(CopySummary::cancelled(all_files.len()));
+                }
+
+                // Bridge copy updates into the UI state.
+                let progress_for_callback = progress_clone.clone();
+                let callback = Box::new(move |update: ProgressUpdate| {
+                    progress_for_callback.apply(update);
+                });
+
+                // Start copying.
+                let summary = copy_files_with_options(
+                    all_files,
+                    concurrency,
+                    Some(callback),
+                    Some(controller_clone.clone()),
+                    resolver.fresh_attempt(),
+                )
+                .await?;
+                if summary.was_cancelled || summary.failures.is_empty() {
+                    return Ok(summary);
+                }
+                progress_clone.finish(summary.clone());
+                tokio::select! {
+                    _ = &mut dismissed => return Ok(summary),
+                    _ = progress_clone.retry_requested() => {},
+                }
+                validate_output(
+                    &target,
+                    clipboard::paste_overlaps_sources(&target, &selection),
+                )?;
+                all_files = summary.retry_items(&controller_clone).await?;
             }
-
-            // Bridge copy updates into the UI state.
-            let progress_for_callback = progress_clone.clone();
-            let callback = Box::new(move |update: ProgressUpdate| {
-                progress_for_callback.apply(update);
-            });
-
-            // Start copying.
-            copy_files_with_options(
-                all_files,
-                concurrency,
-                Some(callback),
-                Some(controller_clone.clone()),
-                resolver,
-            )
-            .await
         }
         .await;
 
         match result {
             Ok(summary) => {
-                let settled = clipboard::finish_paste(&selection, summary);
+                let settled =
+                    clipboard::finish_paste(&selection, summary.clone());
                 // Report cleanup errors while the progress window is still open.
                 match &settled {
                     Err(error) if summary.succeeded() => {
@@ -278,6 +297,7 @@ pub async fn run_paste(
     });
 
     ui::show_progress_window(progress, controller, conflict_rx);
+    drop(dismiss);
 
     copy_task.await?
 }

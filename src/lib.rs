@@ -42,9 +42,10 @@ pub const APP_COPYRIGHT: &str = "Copyright (c) 2026 Nevzat ÇELİKKANAT";
 pub use copy::{
     ConflictAction, ConflictDecision, ConflictInfo, ConflictPolicy,
     ConflictReceiver, ConflictRequest, ConflictResolver, CopyController,
-    CopyErrorKind, CopyItem, CopyItemKind, CopySummary, ProgressCallback,
-    ProgressPhase, ProgressUpdate, collect_files, collect_files_with_control,
-    copy_files_with_options, copy_files_with_progress, precreate_directories,
+    CopyErrorKind, CopyFailure, CopyItem, CopyItemKind, CopySummary,
+    ProgressCallback, ProgressPhase, ProgressUpdate, collect_files,
+    collect_files_with_control, copy_files_with_options,
+    copy_files_with_progress, precreate_directories,
 };
 pub use util::path::{
     calculate_concurrency, decode_file_uri, normalize_path,
