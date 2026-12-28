@@ -1,68 +1,67 @@
-//! Platform shell-integration behavior, exercised against the real OS.
-//!
-//! On Windows, redirect registry operations to an application hive so a test
-//! cannot remove live Explorer commands or point them at the test binary.
-//! On other platforms tests write to the per-user integration points, because that
-//! is the thing under test: nothing here needs elevation in 0.3, which is
-//! precisely the property being asserted.
-//!
-//! They run serially and restore the prior state, so a developer's own mcopy
-//! installation survives a test run. Anything that would require administrator
-//! or root rights is skipped rather than attempted.
+//! Run against a disposable registry hive on Windows or a child process
+//! with its own home and XDG directories on Unix. No live menu needs restoring.
 
 #![cfg(not(mcopy_store))]
 
+use mcopy::clipboard::ClipboardStore;
 use mcopy::platform::{
     self, ContextMenu, ContextMenuInstallState, PasteVisibility, Platform,
 };
 use std::path::PathBuf;
-use std::sync::{Mutex, MutexGuard};
 
-/// The tests mutate one shared resource (the user's shell integration), so they
-/// must not overlap. `cargo test` runs integration tests in one binary on
-/// several threads by default.
-static SERIAL: Mutex<()> = Mutex::new(());
+#[cfg(windows)]
+static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-fn serial() -> MutexGuard<'static, ()> {
-    SERIAL
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-}
-
-/// Restores whatever integration state existed before the test.
-struct Restore {
-    was_installed: bool,
-    #[cfg(windows)]
-    _registry: windows::TestRegistry,
-}
-
-impl Restore {
-    fn capture() -> Self {
-        #[cfg(windows)]
+#[cfg(windows)]
+macro_rules! sandbox {
+    () => {
+        // Registry redirection is process-wide. Restore mappings before
+        // unlocking, even on panic.
+        let _guard = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
         let _registry = windows::TestRegistry::new();
-        let was_installed = matches!(
-            Platform::state(),
-            Ok(ContextMenuInstallState::Installed { .. })
-        );
-        Self {
-            was_installed,
-            #[cfg(windows)]
-            _registry,
-        }
-    }
+    };
 }
 
-impl Drop for Restore {
-    fn drop(&mut self) {
-        // Leave the machine as we found it: remove what the test installed, or
-        // restore the developer's own installation.
-        let _ = Platform::uninstall();
-        if self.was_installed
-            && let Ok(exe) = std::env::current_exe()
-        {
-            let _ = Platform::install(&exe);
+#[cfg(unix)]
+fn run_in_home(home: &std::path::Path, name: &str) -> std::process::Output {
+    std::fs::write(home.join("test-ready"), name).unwrap();
+    std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", name, "--nocapture"])
+        .env("MCOPY_TEST_HOME", home)
+        .env("HOME", home)
+        .env("XDG_DATA_HOME", home.join(".local/share"))
+        .env("XDG_CONFIG_HOME", home.join(".config"))
+        .env("XDG_STATE_HOME", home.join(".local/state"))
+        .env("XDG_CACHE_HOME", home.join(".cache"))
+        .env("XDG_RUNTIME_DIR", home.join("runtime"))
+        .env("MCOPY_LOG", "off")
+        .env_remove("APPIMAGE")
+        .output()
+        .unwrap()
+}
+
+#[cfg(unix)]
+macro_rules! sandbox {
+    () => {
+        if let Some(home) = std::env::var_os("MCOPY_TEST_HOME") {
+            let home = PathBuf::from(home);
+            assert_eq!(dirs::home_dir().as_deref(), Some(home.as_path()));
+            std::fs::rename(home.join("test-ready"), home.join("test-started"))
+                .unwrap();
+        } else {
+            let dir = tempfile::tempdir().unwrap();
+            let thread = std::thread::current();
+            let output = run_in_home(dir.path(), thread.name().unwrap());
+            assert!(
+                output.status.success()
+                    && dir.path().join("test-started").is_file(),
+                "{}\n{}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr),
+            );
+            return;
         }
-    }
+    };
 }
 
 /// A path that classifies as a durable install location, so the guard against
@@ -88,8 +87,7 @@ fn stable_exe() -> PathBuf {
 
 #[test]
 fn install_then_uninstall_leaves_no_trace() {
-    let _guard = serial();
-    let _restore = Restore::capture();
+    sandbox!();
 
     Platform::uninstall().expect("start from a clean slate");
 
@@ -112,8 +110,7 @@ fn install_then_uninstall_leaves_no_trace() {
 
 #[test]
 fn a_fresh_install_reports_the_current_version() {
-    let _guard = serial();
-    let _restore = Restore::capture();
+    sandbox!();
 
     Platform::uninstall().expect("clean slate");
     platform::install_or_update_context_menu(&stable_exe()).expect("install");
@@ -127,24 +124,102 @@ fn a_fresh_install_reports_the_current_version() {
 
 #[test]
 fn installing_twice_is_idempotent() {
-    let _guard = serial();
-    let _restore = Restore::capture();
+    sandbox!();
 
     Platform::uninstall().expect("clean slate");
     let exe = stable_exe();
 
-    platform::install_or_update_context_menu(&exe).expect("first install");
-    // The second call short-circuits on the version marker; it must not fail
-    // or leave a partially-rewritten integration behind.
-    platform::install_or_update_context_menu(&exe).expect("second install");
+    assert!(
+        platform::install_or_update_context_menu(&exe).expect("first install")
+    );
+    assert!(
+        !platform::install_or_update_context_menu(&exe)
+            .expect("second install")
+    );
 
     assert!(Platform::state().expect("read state").is_current_version());
 }
 
+#[cfg(unix)]
+#[test]
+fn failed_child_leaves_the_existing_registration_untouched() {
+    sandbox!();
+    let home = dirs::home_dir().unwrap();
+    if home.join("interrupt").exists() {
+        Platform::install(&stable_exe()).unwrap();
+        Platform::uninstall().unwrap();
+        panic!("simulated interruption");
+    }
+
+    let original = PathBuf::from("/opt/Existing App/mcopy");
+    Platform::install(&original).unwrap();
+    Platform::set_paste_available(true).unwrap();
+    #[cfg(target_os = "linux")]
+    let marker = home.join(".local/share/mcopy/install-exe");
+    #[cfg(target_os = "macos")]
+    let marker = home.join("Library/Services/Copy with mcopy.workflow/Contents/Resources/document.wflow");
+    let previous = std::fs::read(&marker).unwrap();
+    let child = tempfile::tempdir().unwrap();
+    std::fs::write(child.path().join("interrupt"), "").unwrap();
+    let output =
+        run_in_home(child.path(), std::thread::current().name().unwrap());
+    assert!(!output.status.success());
+    assert!(
+        String::from_utf8_lossy(&output.stderr)
+            .contains("simulated interruption")
+    );
+    child.close().unwrap();
+    assert_eq!(dirs::home_dir().unwrap(), home);
+    assert_eq!(std::fs::read(marker).unwrap(), previous);
+    assert!(Platform::matches_executable(&original).unwrap());
+}
+
+#[test]
+fn same_version_repairs_a_move_and_a_missing_entry_without_losing_paste() {
+    sandbox!();
+    let root = tempfile::tempdir().unwrap();
+    let store = ClipboardStore::at(root.path().join("clipboard"));
+    let source = root.path().join("source");
+    std::fs::write(&source, "selection").unwrap();
+    let selection = store.store(&[source]).unwrap();
+    let first = stable_exe();
+    #[cfg(target_os = "linux")]
+    let moved = PathBuf::from("/opt/My Apps/mcopy.AppImage");
+    #[cfg(not(target_os = "linux"))]
+    let moved = first.with_file_name("moved mcopy");
+    assert!(store.prepare_context_menu(&first).unwrap());
+    assert!(store.prepare_context_menu(&moved).unwrap());
+    assert!(Platform::matches_executable(&moved).unwrap());
+    assert!(!Platform::matches_executable(&first).unwrap());
+
+    #[cfg(windows)]
+    windows::remove_copy_command();
+    #[cfg(target_os = "linux")]
+    std::fs::remove_file(
+        dirs::home_dir()
+            .unwrap()
+            .join(".local/share/nautilus/scripts/mcopy-copy"),
+    )
+    .unwrap();
+    #[cfg(target_os = "macos")]
+    std::fs::remove_file(dirs::home_dir().unwrap().join(
+        "Library/Services/Paste with mcopy.workflow/Contents/Info.plist",
+    ))
+    .unwrap();
+
+    assert!(store.prepare_context_menu(&moved).unwrap());
+    assert_eq!(store.load().items(), selection.items());
+    assert!(Platform::matches_executable(&moved).unwrap());
+    #[cfg(windows)]
+    windows::assert_paste_visible();
+    #[cfg(target_os = "linux")]
+    linux::assert_paste_visible(&moved);
+    assert!(!store.prepare_context_menu(&moved).unwrap());
+}
+
 #[test]
 fn uninstalling_when_nothing_is_installed_succeeds() {
-    let _guard = serial();
-    let _restore = Restore::capture();
+    sandbox!();
 
     Platform::uninstall().expect("first uninstall");
     // Idempotent: removing an absent integration is a no-op, not an error.
@@ -159,8 +234,7 @@ fn uninstalling_when_nothing_is_installed_succeeds() {
 /// the silent failure at the heart of issue 3.
 #[test]
 fn installing_from_a_volatile_path_is_refused() {
-    let _guard = serial();
-    let _restore = Restore::capture();
+    sandbox!();
 
     let volatile = std::env::temp_dir().join("mcopy-download").join("mcopy");
     let error = platform::install_or_update_context_menu(&volatile)
@@ -178,8 +252,7 @@ fn installing_from_a_volatile_path_is_refused() {
 /// `Unsupported`, which is a documented limitation rather than a failure.
 #[test]
 fn paste_visibility_can_be_toggled_where_the_platform_allows_it() {
-    let _guard = serial();
-    let _restore = Restore::capture();
+    sandbox!();
 
     Platform::uninstall().expect("clean slate");
     Platform::install(&stable_exe()).expect("install");
@@ -203,8 +276,7 @@ fn paste_visibility_can_be_toggled_where_the_platform_allows_it() {
 
 #[test]
 fn toggling_paste_visibility_without_an_install_is_harmless() {
-    let _guard = serial();
-    let _restore = Restore::capture();
+    sandbox!();
 
     Platform::uninstall().expect("clean slate");
     // Nothing is installed, so there is no menu to gate. This must be a quiet
@@ -270,6 +342,18 @@ mod windows {
         r"Software\Classes\Directory\shell\mcopy_copy",
     ];
 
+    pub fn remove_copy_command() {
+        RegKey::predef(HKEY_CURRENT_USER)
+            .delete_subkey_all(format!(r"{}\command", COPY_KEYS[1]))
+            .unwrap();
+    }
+
+    pub fn assert_paste_visible() {
+        for path in PASTE_KEYS {
+            assert!(!paste_hidden(path));
+        }
+    }
+
     fn paste_hidden(path: &str) -> bool {
         RegKey::predef(HKEY_CURRENT_USER)
             .open_subkey_with_flags(path, KEY_READ)
@@ -283,8 +367,7 @@ mod windows {
     /// normal flow can require administrator rights.
     #[test]
     fn the_integration_is_written_under_the_current_user() {
-        let _guard = serial();
-        let _restore = Restore::capture();
+        sandbox!();
 
         Platform::uninstall().expect("clean slate");
         Platform::install(&stable_exe()).expect("install");
@@ -300,8 +383,7 @@ mod windows {
 
     #[test]
     fn the_paste_verbs_start_hidden_and_follow_the_copy_state() {
-        let _guard = serial();
-        let _restore = Restore::capture();
+        sandbox!();
 
         Platform::uninstall().expect("clean slate");
         Platform::install(&stable_exe()).expect("install");
@@ -334,8 +416,7 @@ mod windows {
     /// Copy is what creates the state, so it must never be gated.
     #[test]
     fn the_copy_verbs_are_never_hidden() {
-        let _guard = serial();
-        let _restore = Restore::capture();
+        sandbox!();
 
         Platform::uninstall().expect("clean slate");
         Platform::install(&stable_exe()).expect("install");
@@ -351,8 +432,7 @@ mod windows {
 
     #[test]
     fn the_registered_command_points_at_the_installed_executable() {
-        let _guard = serial();
-        let _restore = Restore::capture();
+        sandbox!();
 
         Platform::uninstall().expect("clean slate");
         let exe = stable_exe();
@@ -391,10 +471,16 @@ mod linux {
         home().join(".local/share/kio/servicemenus/mcopy.desktop")
     }
 
+    pub fn assert_paste_visible(exe: &std::path::Path) {
+        let script = std::fs::read_to_string(nautilus_paste_script()).unwrap();
+        assert!(script.contains(exe.to_str().unwrap()));
+        let service = std::fs::read_to_string(dolphin_service()).unwrap();
+        assert_eq!(service.matches("[Desktop Action mcopy_paste]").count(), 1);
+    }
+
     #[test]
     fn the_paste_affordances_follow_the_copy_state() {
-        let _guard = serial();
-        let _restore = Restore::capture();
+        sandbox!();
 
         Platform::uninstall().expect("clean slate");
         Platform::install(&stable_exe()).expect("install");
@@ -420,8 +506,7 @@ mod linux {
 
     #[test]
     fn uninstall_removes_every_integration_file() {
-        let _guard = serial();
-        let _restore = Restore::capture();
+        sandbox!();
 
         Platform::install(&stable_exe()).expect("install");
         Platform::set_paste_available(true).expect("show paste");
@@ -447,8 +532,7 @@ mod macos {
 
     #[test]
     fn the_workflow_bundles_are_well_formed() {
-        let _guard = serial();
-        let _restore = Restore::capture();
+        sandbox!();
 
         Platform::uninstall().expect("clean slate");
         Platform::install(&stable_exe()).expect("install");

@@ -6,7 +6,7 @@ path = "src/main.rs"
 name = "mcopy"
 version = "1.0.0"
 edition = "2024"
-rust-version = "1.85"
+rust-version = "1.88"
 authors = ["Nevzat ÇELİKKANAT"]
 description = "Fast, queue-aware file and folder copying built around the native right-click workflow"
 readme = "README.md"
@@ -82,3 +82,8 @@ windows-sys = { version = "0.61", features = [
 # Windows build dependencies
 [target.'cfg(windows)'.build-dependencies]
 embed-resource = "2.4"
+
+# GPUI 0.2 uses stacksafe 0.1, which pins its macro to =0.1.4. Keep the
+# runtime and use the published macro with the proc-macro-error2 fix.
+[patch.crates-io]
+stacksafe-macro = { path = "compat/stacksafe-macro" }

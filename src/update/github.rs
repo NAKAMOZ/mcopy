@@ -12,7 +12,9 @@ const API_URL: &str =
 
 /// A launch must not wait on a slow network. Exceeding this simply means no
 /// update prompt this run.
-const TIMEOUT: Duration = Duration::from_secs(6);
+const CHECK_TIMEOUT: Duration = Duration::from_secs(6);
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+pub(super) const READ_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// One downloadable file attached to a release.
 #[derive(Clone, Debug, serde::Deserialize)]
@@ -36,22 +38,28 @@ pub struct Release {
     pub assets: Vec<Asset>,
 }
 
-/// Build a client shared by the release check and the asset download.
-///
-/// GitHub rejects requests without a `User-Agent`, so it is set once here
-/// rather than at each call site.
-pub fn client() -> anyhow::Result<reqwest::Client> {
-    Ok(reqwest::Client::builder()
-        .timeout(TIMEOUT)
+fn client() -> reqwest::ClientBuilder {
+    reqwest::Client::builder()
         .user_agent(format!("mcopy/{}", crate::platform::CURRENT_VERSION))
-        .build()?)
+}
+
+/// A package may take minutes. Bound each wait for data, not the whole body.
+pub(super) fn download_client(
+    read_timeout: Duration,
+) -> reqwest::ClientBuilder {
+    client()
+        .connect_timeout(CONNECT_TIMEOUT)
+        .read_timeout(read_timeout)
+}
+
+pub(super) fn release_client() -> reqwest::ClientBuilder {
+    client().timeout(CHECK_TIMEOUT)
 }
 
 /// Fetch and parse the latest release.
-pub async fn fetch_latest_release(
-    client: &reqwest::Client,
-) -> anyhow::Result<Release> {
-    let raw: RawRelease = client
+pub async fn fetch_latest_release() -> anyhow::Result<Release> {
+    let raw: RawRelease = release_client()
+        .build()?
         .get(API_URL)
         .header("Accept", "application/vnd.github+json")
         .send()

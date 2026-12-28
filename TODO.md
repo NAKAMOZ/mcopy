@@ -4,9 +4,9 @@
 
 | Alan | Güncel durum |
 | --- | --- |
-| Son tamamlanan iş | R04 · Sembolik bağlantıların kopyalanma kuralını netleştir |
+| Son tamamlanan iş | R09 · Bağımlılık uyumluluk uyarısını gider |
 | Üzerinde çalışılan görev | Yok |
-| Sıradaki adım | **R05** · Linux ve macOS menü testlerini gerçek kullanıcı profilinden ayır. |
+| Sıradaki adım | **F01** · Yalnızca başarısız öğeleri yeniden dene. |
 | Engel veya bekleyen karar | H05 · Gerçek ağ paylaşımında çift yönlü kopyalama testi kullanıcı isteğiyle beklemede. |
 
 Sürüm numaraları önerilen çalışma sırasını gösterir. Önce doğrulanan hataları ele al. Sonraki aşamalarda ölçümlere ve test sonuçlarına göre öncelikleri güncelle.
@@ -112,30 +112,30 @@ Bu bölümdeki maddeler kod incelemesinden geliyor. Önce ilgili ortamda davran�
 
 ### Platformlar ve bakım
 
-- [ ] **R05 · Linux ve macOS menü testlerini yalıt** · [Entegrasyon testleri](tests/shell_integration.rs) · [Platform erişimi](src/platform/mod.rs)
-  - [ ] Kurulum kökünü testte geçici bir dizine yönlendir. Gerçek kullanıcı profiline yazan testleri yalıtım sağlanana kadar ayrı bir test hesabında çalıştır.
-  - [ ] Önceden kurulu menüleri, testin hata ile kesilmesini ve geri yüklemeyi sına. [Doğrulama belgesini](docs/VALIDATION.md) güncelle.
-  - [ ] **Kabul** — Kullanıcının mevcut menü dosyaları ve uygulama yolları değişmiyor. Windows kayıt defteri testlerinin yalıtımı korunuyor.
+- [x] **R05 · Linux ve macOS menü testlerini yalıt** · [Entegrasyon testleri](tests/shell_integration.rs) · [Platform erişimi](src/platform/mod.rs)
+  - [x] Kurulum kökünü testte geçici bir dizine yönlendir. Gerçek kullanıcı profiline yazan testleri yalıtım sağlanana kadar ayrı bir test hesabında çalıştır.
+  - [x] Önceden kurulu menüleri, testin hata ile kesilmesini ve geri yüklemeyi sına. [Doğrulama belgesini](docs/VALIDATION.md) güncelle.
+  - [x] **Kabul** — Kullanıcının mevcut menü dosyaları ve uygulama yolları değişmiyor. Windows kayıt defteri testlerinin yalıtımı korunuyor.
 
-- [ ] **R06 · Taşınmış veya eksik menü kaydını onar** · [Platformlar](src/platform/mod.rs) · [Linux](src/platform/linux.rs) · [Başlatma](src/cli/commands.rs)
-  - [ ] Aynı sürümdeki AppImage dosyasını farklı bir kalıcı konuma taşı ve bir menü dosyasını eksilterek başlatmayı dene.
-  - [ ] Standart kurulumlarda sürümle birlikte kayıtlı uygulama yolunu ve gerekli dosyaları kontrol et. Onarımdan sonra yapıştırma görünürlüğünü eşitle.
-  - [ ] **Kabul** — Menü doğru uygulamayı açıyor, bekleyen seçim korunuyor ve tekrar başlatmada yinelenen kayıt oluşmuyor. Store kaydını paket yönetmeye devam ediyor.
+- [x] **R06 · Taşınmış veya eksik menü kaydını onar** · [Platformlar](src/platform/mod.rs) · [Linux](src/platform/linux.rs) · [Başlatma](src/cli/commands.rs)
+  - [x] Aynı sürümdeki AppImage dosyasını farklı bir kalıcı konuma taşı ve bir menü dosyasını eksilterek başlatmayı dene.
+  - [x] Standart kurulumlarda sürümle birlikte kayıtlı uygulama yolunu ve gerekli dosyaları kontrol et. Onarımdan sonra yapıştırma görünürlüğünü eşitle.
+  - [x] **Kabul** — Menü doğru uygulamayı açıyor, bekleyen seçim korunuyor ve tekrar başlatmada yinelenen kayıt oluşmuyor. Store kaydını paket yönetmeye devam ediyor.
 
-- [ ] **R07 · Güncelleme sorgusu ile paket indirme sürelerini ayır** · [HTTP istemcisi](src/update/github.rs) · [İndirme](src/update/mod.rs)
-  - [ ] Altı saniyeyi aşan fakat düzenli veri gönderen yerel test sunucusuyla mevcut davranışı ölç. [reqwest zaman aşımı kapsamını](https://docs.rs/reqwest/0.12.28/reqwest/struct.ClientBuilder.html#method.timeout) dikkate al.
-  - [ ] Sürüm sorgusunu kısa tut. Paket indirmesinde bağlantı kurma ve veri bekleme sınırlarını ayrı yönet.
-  - [ ] **Kabul** — İlerleyen yavaş indirme tamamlanıyor, takılan bağlantı sonlanıyor. Yarım kalan veya doğrulanamayan paket kurulmadan temizleniyor. Store derlemesi GitHub’a istek göndermiyor.
+- [x] **R07 · Güncelleme sorgusu ile paket indirme sürelerini ayır** · [HTTP istemcisi](src/update/github.rs) · [İndirme](src/update/mod.rs)
+  - [x] Altı saniyeyi aşan fakat düzenli veri gönderen yerel test sunucusuyla mevcut davranışı ölç. [reqwest zaman aşımı kapsamını](https://docs.rs/reqwest/0.12.28/reqwest/struct.ClientBuilder.html#method.timeout) dikkate al.
+  - [x] Sürüm sorgusunu kısa tut. Paket indirmesinde bağlantı kurma ve veri bekleme sınırlarını ayrı yönet.
+  - [x] **Kabul** — İlerleyen yavaş indirme tamamlanıyor, takılan bağlantı sonlanıyor. Yarım kalan veya doğrulanamayan paket kurulmadan temizleniyor. Store derlemesi GitHub’a istek göndermiyor.
 
-- [ ] **R08 · Bildirilen en düşük Rust sürümünü doğrula** · [Cargo.toml](Cargo.toml) · [CI](.github/workflows/ci.yml)
-  - [ ] Bildirilen Rust 1.85 ile kilit dosyasını kullanarak derlemeyi dene. [Yol](src/util/path.rs) ve [kilit](src/clipboard/state.rs) kodundaki zincirli `let` koşullarını kontrol et. [Rust 1.88 sürüm notları](https://blog.rust-lang.org/2025/06/26/Rust-1.88.0/#let-chains)
-  - [ ] 1.85 desteği korunacaksa uyumsuz kullanımları değiştir. Aksi durumda derlenebildiği kanıtlanan en düşük sürümü bildir.
-  - [ ] **Kabul** — CI hem bildirilen en düşük sürümü hem güncel kararlı Rust sürümünü denetliyor. Derleme belgesi ile `Cargo.toml` tutarlı.
+- [x] **R08 · Bildirilen en düşük Rust sürümünü doğrula** · [Cargo.toml](Cargo.toml) · [CI](.github/workflows/ci.yml)
+  - [x] Bildirilen Rust 1.85 ile kilit dosyasını kullanarak derlemeyi dene. [Yol](src/util/path.rs) ve [kilit](src/clipboard/state.rs) kodundaki zincirli `let` koşullarını kontrol et. [Rust 1.88 sürüm notları](https://blog.rust-lang.org/2025/06/26/Rust-1.88.0/#let-chains)
+  - [x] 1.85 desteği korunacaksa uyumsuz kullanımları değiştir. Aksi durumda derlenebildiği kanıtlanan en düşük sürümü bildir.
+  - [x] **Kabul** — CI hem bildirilen en düşük sürümü hem güncel kararlı Rust sürümünü denetliyor. Derleme belgesi ile `Cargo.toml` tutarlı.
 
-- [ ] **R09 · Bağımlılık uyumluluk uyarısını izle** · [Kilit dosyası](Cargo.lock)
-  - [ ] `cargo tree --locked -i proc-macro-error2` ve `cargo report future-incompatibilities` çıktılarında GPUI üzerinden gelen `proc-macro-error2 2.0.1` uyarısını incele.
-  - [ ] Uyumlu bir bağımlılık güncellemesini ayrı olarak dene. Henüz çözüm yoksa takip edilecek bağımlılığı ve tekrar deneme koşulunu günlüğe yaz.
-  - [ ] **Kabul** — İlgili uyarı giderildi ve her iki Windows yapılandırmasının testleri geçiyor. Bekleyen bir bağımlılık varsa görevi açık bırak.
+- [x] **R09 · Bağımlılık uyumluluk uyarısını izle** · [Kilit dosyası](Cargo.lock)
+  - [x] `cargo tree --locked -i proc-macro-error2` ve `cargo report future-incompatibilities` çıktılarında GPUI üzerinden gelen `proc-macro-error2 2.0.1` uyarısını incele.
+  - [x] Uyumlu bir bağımlılık güncellemesini ayrı olarak dene. Henüz çözüm yoksa takip edilecek bağımlılığı ve tekrar deneme koşulunu günlüğe yaz.
+  - [x] **Kabul** — İlgili uyarı giderildi ve her iki Windows yapılandırmasının testleri geçiyor. Bekleyen bir bağımlılık varsa görevi açık bırak.
 
 ## 1.1.0
 
@@ -211,7 +211,7 @@ Bu bölümdeki maddeler kod incelemesinden geliyor. Önce ilgili ortamda davran�
 
 ## Kontroller
 
-Her sürüm için sonuçları [günlüğe](#günlük) ayrı satır olarak ekle. Linux ve macOS üzerinde R05 kapanana kadar menü testlerini yalıtılmış profilde çalıştır.
+Her sürüm için sonuçları [günlüğe](#günlük) ayrı satır olarak ekle. Menü testlerinin [yalıtımını](docs/VALIDATION.md#reproducing-the-automated-coverage) koru.
 
 ### Otomatik denetimler
 
@@ -243,6 +243,12 @@ Yeni kayıtları en üste ekle. Tarih veya commit, görev kimliği, doğrulama s
 
 | Tarih veya commit | Görev | Yapılan ve doğrulanan | Sonraki adım veya engel |
 | --- | --- | --- | --- |
+| 2026-12-28 | R09 | `cargo tree` ve `cargo report future-incompatibilities` ile E0365, GPUI 0.2.2 → StackSafe 0.1.4 → proc-macro-error2 2.0.1 zincirinde doğrulandı. Uyumlu güncelleme bulunmadı. Ayrı GPUI 0.3 denemesi pencere API’sinde değişiklik gerektirdi. [Uyumluluk katmanı](compat/stacksafe-macro/src/lib.rs) aynı çağrıları üreten yayımlanmış 1.0.3 makrosunu kullanıyor. İki Windows yapısında da `--future-incompat-report` sıfır bağımlılık bildirdi. | GPUI, StackSafe 0.1’i bıraktığında yerel Cargo yamasını kaldır ve testleri tekrarla. |
+| 2026-12-28 | R08 | Rust 1.85.0 kilitli derlemede `ar_archive_writer 0.5.1` içindeki zincirli `let` koşullarında E0658 verdi. Projedeki yol kodu da bu sözdizimini kullanıyor. Rust 1.88.0 ile Windows’ta iki yapılandırmanın `check --all-targets` ve `build` denetimleri, Linux’ta menü testleri ve AppImage derlemesi geçti. | CI, Windows’ta iki yapılandırmayı 1.88.0 ile denetliyor. Üç platformda kararlı Rust testleri sürüyor. |
+| 2026-12-28 | R07 | Saniyede bir bayt gönderen yerel sunucuda eski istemci 6,03 saniyede durdu. Yeni indirme 7,06 saniyede doğrulandı. Sorgu toplam 6 saniye, indirme bağlantısı 10 saniye ve her veri bekleme süresi 30 saniye ile sınırlı. Takılan paket ve sağlama toplamı istekleri kısa test zaman aşımıyla sonlandı. Hatalı paket temizlendi, önceki dosya korundu. | Store yapısı güncelleme modülünü derlemiyor. Canlı kurulum yapılmadı. |
+| 2026-12-28 | R06 | Ubuntu’da mevcut 1.0.0 AppImage taşındığında kayıt eski yolu gösterdi. Yeni derlenen aynı sürümle [paket testi](scripts/test-appimage-menus.sh) geçti. Taşınma ve eksik Nautilus betiği onarıldı. Seçim ve iki Dolphin komutu tekrar açılışta korundu. Windows’ta eksik komut anahtarı ve bekleyen seçim de doğrulandı. | Gerçek Explorer, Finder, Nautilus ve Dolphin arayüzleri sürüm öncesi doğrulanmalı. |
+| 2026-12-28 | R05 | Linux’ta geçici kullanıcı dizinleriyle 11, Windows’ta yalıtılmış kayıt defteriyle 12 menü testi geçti. Alt süreç hata verdiğinde üst profil değişmedi. macOS hedefinde menü ve test kodu tür denetiminden geçti. Finder dosya işlemleri WSL’de 10 testle sınandı, plist dosyaları Python `plistlib` ile okundu. | Gerçek macOS ve `plutil` bu makinede çalıştırılmadı. |
+| 2026-12-28 | R05–R09 son kontrolleri | Windows x64, Rust 1.101.0 ile biçim ve iki Clippy denetimi geçti. Standart yapıda 218, Store özelliğiyle 180 test geçti. Cargo ayrıca aynı ana sayfa ve depo adresini, Store’da kullanılmayan bazı bağımlılıkları bildirdi. | F01 · Başarısız öğeleri ayır. H05 için gerçek ağ paylaşımı testi iki yapıda da kullanıcı isteğiyle beklemede. |
 | 2026-12-27 | R04 | Windows’ta ilk denemede altı bağlantıdan dördü seçilebildi. Düzeltmeden sonra altısı da bağlantı olarak korundu. Gerçek CLI ve yalıtılmış sağ tık seçim akışıyla göreli, mutlak, kopuk ve döngüsel bağlantılar sınandı. Biçim ve iki Clippy denetimi geçti. Standart yapıda 212, Store özelliğiyle 180 test geçti. İkisinde de yalnızca H05 atlandı. | R05 · Linux ve macOS menü testlerini gerçek kullanıcı profilinden ayır. |
 | `6759e9e` | R03 | 128 alt dizin ve 1.024 dosya ile ilk bekleme anında iptal istendi. Üç yerel denemenin ortanca süresi taramada 23,30 ms’den 0,39 ms’ye, dizin hazırlığında 10,26 ms’den 0,92 ms’ye indi. Tarama artık 1.153 öğe yerine sıfır öğe döndürüyor. Pencere durumu ve seçim doğrulandı. 210 test ve Clippy geçti. | R04 · Doğrudan ve klasör içinde seçilen sembolik bağlantıları karşılaştır. |
 | `ce08d37` | R02 | 207 test geçti. Silinen öğe kalıcı olarak ayıklandı. Erişim reddi ve kopmuş ağ paylaşımı hata kodlarıyla taklit edildi. Aynı seçim erişim geri gelince kullanılabildi. Erişilebilir öğeler kopyalandı. | R03 · Geniş bir ağaçta tarama ve dizin hazırlığı iptal sürelerini ölç. |

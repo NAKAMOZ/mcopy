@@ -42,6 +42,11 @@ Notes:
   tarball and run `install.sh` to place the binary and launcher under
   `~/.local`. The _menu_ entries are per-user and register themselves:
   `install.sh` does it for the tarball, and the AppImage does it on first run.
+- On standalone builds, copy a file and move the same build to a different
+  permanent location. Launch it there, remove one menu entry and launch it
+  twice more. Check that Copy and Paste each appear once per context, invoke
+  the new binary and still offer the original selection. Store registration
+  belongs to the MSIX package.
 
 ## Windows 11 menu and conflict prompts
 
@@ -174,6 +179,14 @@ cargo clippy --all-targets --locked -- -D warnings
 cargo fmt --all --check
 ```
 
-The shell-integration tests write to the real per-user integration points and
-restore the previous state afterwards. They need a desktop user account but no
-elevation — which is itself the assertion.
+`cargo test --locked --test shell_integration` uses a temporary registry hive
+for HKCU and HKLM on Windows. On Linux and macOS each test runs in a child
+process with a disposable home and XDG directories. The tests skip the macOS
+Services refresh and check that a failing child leaves an existing installation
+in the parent profile intact. No desktop session or elevation is needed.
+
+After packaging on Linux, run
+`bash scripts/test-appimage-menus.sh dist/mcopy-*-x86_64.AppImage` to exercise
+the launcher, a move and a missing Nautilus script. This creates a temporary
+profile and a copy of the package under the home directory. The script
+disables desktop clipboard access and skips the daily update request.

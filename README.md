@@ -96,13 +96,20 @@ as it installs, and the AppImage does it the first time you run it. Removal is
 `mcopy shell-uninstall` followed by deleting the AppImage, or `./uninstall.sh`
 for a tarball install.
 
+Launching a standalone build again repairs missing menu entries and updates
+the registered path if you moved the application. Pending selections remain
+available after a repair.
+
 Nautilus (GNOME) and Dolphin (KDE) are supported. Thunar is not — see
 [Limitations](#limitations).
 
 ### Building from source
 
+Use Rust 1.88.0 or newer. CI checks the locked dependencies with Rust 1.88.0
+on Windows and runs the test suite with stable Rust on all three platforms.
+
 ```bash
-cargo build --release
+cargo build --release --locked
 ```
 
 On Linux you will need the development packages gpui links against:
@@ -244,10 +251,12 @@ follow your Store settings and device policy. You can also check for updates
 in the Store. The Store build excludes the GitHub updater.
 
 **macOS, Linux and optional standalone Windows builds** check GitHub at most
-once a day on a bare launch. Copy and paste skip this check. If you accept an
-update, mcopy verifies the download against the release's `SHA256SUMS` before
-running an installer or replacing an AppImage. Tarball installs link to the
-release page.
+once a day on a bare launch. Copy and paste skip this check. The check has a
+six-second deadline. Downloads allow ten seconds to connect and thirty seconds
+between reads, so a transfer can continue as long as data keeps arriving.
+If you accept an update, mcopy verifies the download against the release's
+`SHA256SUMS` before running an installer or replacing an AppImage. Tarball
+installs link to the release page.
 
 ## Permissions
 

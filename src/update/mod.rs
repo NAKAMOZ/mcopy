@@ -60,8 +60,7 @@ pub async fn check_for_update() -> Option<UpdateInfo> {
         },
     };
 
-    let client = github::client().ok()?;
-    let release = match github::fetch_latest_release(&client).await {
+    let release = match github::fetch_latest_release().await {
         Ok(release) => release,
         Err(error) => {
             log_warn!("update check failed: {error}");
@@ -128,20 +127,9 @@ pub async fn download_and_install(
         anyhow::anyhow!("this release publishes no checksums")
     })?;
 
-    let client = github::client()?;
+    let client = github::download_client(github::READ_TIMEOUT).build()?;
     let destination = Updater::download_path(&asset.name)?;
-
-    download_to(&client, &asset.url, &destination).await?;
-
-    if let Err(error) =
-        verify(&client, checksums, &asset.name, &destination).await
-    {
-        // A file that failed verification must not be left where anything
-        // could run it later.
-        let _ = std::fs::remove_file(&destination);
-        return Err(error);
-    }
-
+    download_verified(&client, asset, checksums, &destination).await?;
     Updater::install(&destination)?;
 
     Ok(Outcome {
@@ -156,45 +144,30 @@ pub struct Outcome {
     pub should_exit: bool,
 }
 
-/// Stream a URL to disk, deleting any partial file if cancelled or failed.
-///
-/// Streamed rather than buffered because these artifacts are ~9 MB and there is
-/// no reason to hold one in memory.
-async fn download_to(
+/// Keep the temporary file alive through verification. An error or dropped
+/// future at either stage removes only this attempt's file.
+async fn download_verified(
     client: &reqwest::Client,
-    url: &str,
+    asset: &github::Asset,
+    checksums: &github::Asset,
     destination: &std::path::Path,
 ) -> anyhow::Result<()> {
     use futures::StreamExt;
     use std::io::Write;
 
-    struct PartialDownload<'a> {
-        path: &'a std::path::Path,
-        committed: bool,
-    }
-
-    impl Drop for PartialDownload<'_> {
-        fn drop(&mut self) {
-            if !self.committed {
-                let _ = std::fs::remove_file(self.path);
-            }
-        }
-    }
-
-    let response = client.get(url).send().await?.error_for_status()?;
+    let dir = destination
+        .parent()
+        .ok_or_else(|| anyhow::anyhow!("missing download directory"))?;
+    let response = client.get(&asset.url).send().await?.error_for_status()?;
     let mut stream = response.bytes_stream();
-    let mut guard = PartialDownload {
-        path: destination,
-        committed: false,
-    };
-    let mut file = std::fs::File::create(destination)?;
+    let mut file = tempfile::NamedTempFile::new_in(dir)?;
 
     while let Some(chunk) = stream.next().await {
         file.write_all(&chunk?)?;
     }
     file.flush()?;
-    guard.committed = true;
-
+    verify(client, checksums, &asset.name, file.path()).await?;
+    file.persist(destination)?;
     Ok(())
 }
 
@@ -239,6 +212,144 @@ impl UpdateInfo {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::Duration;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    /// Send the first part immediately, then one byte per interval.
+    async fn serve(body: &str, delay: Duration, tail: &str) -> String {
+        let listener =
+            tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let response = format!(
+            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len() + tail.len()
+        );
+        let tail = tail.to_owned();
+        tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut request = Vec::new();
+            while !request.ends_with(b"\r\n\r\n") {
+                request.push(socket.read_u8().await.unwrap());
+            }
+            socket.write_all(response.as_bytes()).await.unwrap();
+            for byte in tail.bytes() {
+                tokio::time::sleep(delay).await;
+                if socket.write_u8(byte).await.is_err() {
+                    break;
+                }
+            }
+        });
+        format!("http://{address}/asset")
+    }
+
+    #[tokio::test]
+    async fn release_body_has_a_total_deadline_even_with_progress() {
+        let url = serve("a", Duration::from_secs(1), "bcdefgh").await;
+        let response = github::release_client()
+            .no_proxy()
+            .build()
+            .unwrap()
+            .get(url)
+            .send()
+            .await
+            .unwrap();
+        assert!(response.bytes().await.unwrap_err().is_timeout());
+    }
+
+    #[tokio::test]
+    async fn a_progressing_download_can_outlast_the_release_check() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("package");
+        let package = package("a", Duration::from_secs(1), "bcdefgh").await;
+        let checksums = manifest(
+            "9c56cc51b374c3ba189210d5b6d4bf57790d351c96c47c02190ecf1e430635ab",
+        )
+        .await;
+        let client = github::download_client(github::READ_TIMEOUT)
+            .no_proxy()
+            .build()
+            .unwrap();
+        download_verified(&client, &package, &checksums, &path)
+            .await
+            .unwrap();
+        assert_eq!(std::fs::read(path).unwrap(), b"abcdefgh");
+    }
+
+    async fn package(start: &str, delay: Duration, end: &str) -> github::Asset {
+        github::Asset {
+            name: "package".into(),
+            url: serve(start, delay, end).await,
+        }
+    }
+
+    async fn manifest(digest: &str) -> github::Asset {
+        github::Asset {
+            name: asset::CHECKSUM_ASSET.into(),
+            url: serve(&format!("{digest}  package\n"), Duration::ZERO, "")
+                .await,
+        }
+    }
+
+    #[tokio::test]
+    async fn a_stalled_download_times_out_and_removes_partial_data() {
+        let package = package("a", Duration::from_secs(10), "b").await;
+        assert_timeout_cleans_up(package, manifest("").await).await;
+    }
+
+    #[tokio::test]
+    async fn a_stalled_manifest_leaves_no_unverified_package() {
+        let package = package("unverified", Duration::ZERO, "").await;
+        let checksums = github::Asset {
+            name: asset::CHECKSUM_ASSET.into(),
+            url: serve("0", Duration::from_secs(10), "0").await,
+        };
+        assert_timeout_cleans_up(package, checksums).await;
+    }
+
+    async fn assert_timeout_cleans_up(
+        package: github::Asset,
+        checksums: github::Asset,
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("package");
+        let client = github::download_client(Duration::from_millis(300))
+            .no_proxy()
+            .build()
+            .unwrap();
+        let result = tokio::time::timeout(
+            Duration::from_secs(3),
+            download_verified(&client, &package, &checksums, &path),
+        )
+        .await
+        .expect("stalled connection did not time out");
+        assert!(
+            result
+                .unwrap_err()
+                .downcast_ref::<reqwest::Error>()
+                .unwrap()
+                .is_timeout()
+        );
+        assert_eq!(dir.path().read_dir().unwrap().count(), 0);
+    }
+
+    #[tokio::test]
+    async fn a_failed_checksum_never_replaces_an_existing_download() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("package");
+        std::fs::write(&path, "previous").unwrap();
+        let package = package("unverified", Duration::ZERO, "").await;
+        let checksums = manifest(&"0".repeat(64)).await;
+        let client = github::download_client(github::READ_TIMEOUT)
+            .no_proxy()
+            .build()
+            .unwrap();
+        let error = download_verified(&client, &package, &checksums, &path)
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("checksum"));
+        assert_eq!(dir.path().read_dir().unwrap().count(), 1);
+        assert_eq!(std::fs::read(path).unwrap(), b"previous");
+    }
 
     fn info(style: UpdateStyle) -> UpdateInfo {
         UpdateInfo {

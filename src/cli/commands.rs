@@ -32,6 +32,7 @@ pub fn run_shell_install() -> anyhow::Result<()> {
 
     // Explicit installs also repair old command templates and moved binaries.
     Platform::install(location.exe())?;
+    Platform::refresh();
     // Reflect whatever is already copied, so a fresh install does not show a
     // Paste entry that would do nothing.
     clipboard::resync_paste_visibility();
@@ -418,10 +419,6 @@ pub async fn dispatch_default(args: Args) -> anyhow::Result<()> {
 /// a network round-trip.
 #[cfg(not(mcopy_store))]
 async fn run_bare_launch() {
-    // Correct any stale menu visibility left by a crash or a reboot before the
-    // user has a chance to see it.
-    clipboard::resync_paste_visibility();
-
     let exe = match platform::location::resolve_exe_path() {
         Ok(exe) => exe,
         Err(error) => {
@@ -431,17 +428,23 @@ async fn run_bare_launch() {
         },
     };
 
-    if let Err(error) = platform::install_or_update_context_menu(&exe) {
-        // A launcher-started process has no console, so this is the one case
-        // that has to be visible. `report_paste_error` solves the same problem
-        // the same way.
-        log_error!("could not register the file manager integration: {error}");
-        let message = error.to_string();
-        errln!("{message}");
-        ui::show_notice_window("mcopy", &message);
-        // Only one window per run: `Application::run` blocks until it closes.
-        // The daily throttle means the skipped check just happens next launch.
-        return;
+    match clipboard::ClipboardStore::new().prepare_context_menu(&exe) {
+        Ok(true) => Platform::refresh(),
+        Ok(false) => {},
+        Err(error) => {
+            // A launcher-started process has no console, so this is the one case
+            // that has to be visible. `report_paste_error` solves the same problem
+            // the same way.
+            log_error!(
+                "could not register the file manager integration: {error}"
+            );
+            let message = error.to_string();
+            errln!("{message}");
+            ui::show_notice_window("mcopy", &message);
+            // Only one window per run: `Application::run` blocks until it closes.
+            // The daily throttle means the skipped check just happens next launch.
+            return;
+        },
     }
 
     if let Some(update) = update::check_for_update().await {

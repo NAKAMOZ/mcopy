@@ -109,6 +109,31 @@ impl ContextMenu for LinuxMenu {
         Ok(ContextMenuInstallState::NotInstalled)
     }
 
+    fn matches_executable(exe: &Path) -> anyhow::Result<bool> {
+        let home = home_dir()?;
+        let Some(exe) = exe.to_str() else {
+            return Ok(false);
+        };
+        if read_installed_exe(&home).as_deref() != Some(exe) {
+            return Ok(false);
+        }
+        let scripts = Path::new(&home).join(NAUTILUS_SCRIPTS_DIR);
+        if !executable_matches(
+            &scripts.join(NAUTILUS_COPY_SCRIPT),
+            &copy_script(exe),
+        ) {
+            return Ok(false);
+        }
+        // Paste is optional. A missing paste script is restored from the
+        // clipboard immediately after this check, even on a no-op launch.
+        let desktop =
+            dolphin_service(exe, scripts.join(NAUTILUS_PASTE_SCRIPT).is_file());
+        Ok(DOLPHIN_SERVICE_DIRS.iter().all(|dir| {
+            let path = Path::new(&home).join(dir).join(DOLPHIN_SERVICE_FILE);
+            fs::read_to_string(path).is_ok_and(|entry| entry == desktop)
+        }))
+    }
+
     /// Show or hide the paste affordances.
     ///
     /// Neither file manager can evaluate a condition at menu-build time, so
@@ -156,7 +181,6 @@ fn exe_path_file_path(home: &str) -> PathBuf {
 fn read_installed_exe(home: &str) -> Option<String> {
     fs::read_to_string(exe_path_file_path(home))
         .ok()
-        .map(|value| value.trim().to_string())
         .filter(|value| !value.is_empty())
 }
 
@@ -170,17 +194,22 @@ fn install_nautilus_copy_script(
     let scripts_dir = PathBuf::from(home).join(NAUTILUS_SCRIPTS_DIR);
     fs::create_dir_all(&scripts_dir)?;
 
+    write_executable(
+        &scripts_dir.join(NAUTILUS_COPY_SCRIPT),
+        &copy_script(exe_path),
+    )
+}
+
+fn copy_script(exe_path: &str) -> String {
     // `quote_posix` keeps a path containing spaces, quotes or `$` as a single
     // inert word; 0.2 interpolated it bare inside double quotes.
-    let script = format!(
+    format!(
         "#!/bin/sh\n\
          # mcopy - copy the selected files and folders\n\
          set -eu\n\
          {exe} copy --append --shell -- \"$@\"\n",
         exe = quote_posix(exe_path)
-    );
-
-    write_executable(&scripts_dir.join(NAUTILUS_COPY_SCRIPT), &script)
+    )
 }
 
 /// Create or remove the Nautilus paste script.
@@ -216,7 +245,16 @@ fn set_nautilus_paste_present(
     }
 }
 
+fn executable_matches(path: &Path, contents: &str) -> bool {
+    fs::metadata(path).is_ok_and(|meta| {
+        meta.is_file() && meta.permissions().mode() & 0o100 != 0
+    }) && fs::read_to_string(path).is_ok_and(|script| script == contents)
+}
+
 fn write_executable(path: &Path, contents: &str) -> anyhow::Result<()> {
+    if executable_matches(path, contents) {
+        return Ok(());
+    }
     fs::write(path, contents)?;
     fs::set_permissions(path, fs::Permissions::from_mode(0o755))?;
     Ok(())
@@ -231,6 +269,19 @@ fn write_dolphin_service(
     exe_path: &str,
     include_paste: bool,
 ) -> anyhow::Result<()> {
+    let entry = dolphin_service(exe_path, include_paste);
+    for dir in DOLPHIN_SERVICE_DIRS {
+        let services_dir = PathBuf::from(home).join(dir);
+        let path = services_dir.join(DOLPHIN_SERVICE_FILE);
+        if !fs::read_to_string(&path).is_ok_and(|current| current == entry) {
+            fs::create_dir_all(&services_dir)?;
+            fs::write(path, &entry)?;
+        }
+    }
+    Ok(())
+}
+
+fn dolphin_service(exe_path: &str, include_paste: bool) -> String {
     let exe = quote_desktop_exec(exe_path);
     let actions = if include_paste {
         "mcopy_copy;mcopy_paste;"
@@ -264,13 +315,7 @@ fn write_dolphin_service(
         ));
     }
 
-    for dir in DOLPHIN_SERVICE_DIRS {
-        let services_dir = PathBuf::from(home).join(dir);
-        fs::create_dir_all(&services_dir)?;
-        fs::write(services_dir.join(DOLPHIN_SERVICE_FILE), &entry)?;
-    }
-
-    Ok(())
+    entry
 }
 
 #[cfg(test)]

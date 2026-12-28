@@ -57,14 +57,16 @@ impl ContextMenu for MacosMenu {
 
         write_install_metadata(&home)?;
 
+        log_info!("installed Finder Services in {}", services_dir.display());
+        Ok(())
+    }
+
+    fn refresh() {
         // Nudge the pasteboard server to re-scan ~/Library/Services so the new
         // workflows show up without a re-login (best-effort).
         let _ = std::process::Command::new("/System/Library/CoreServices/pbs")
             .arg("-update")
             .status();
-
-        log_info!("installed Finder Services in {}", services_dir.display());
-        Ok(())
     }
 
     /// Remove macOS Finder Services.
@@ -85,6 +87,26 @@ impl ContextMenu for MacosMenu {
 
         log_info!("removed Finder Services");
         Ok(())
+    }
+
+    fn matches_executable(exe: &Path) -> anyhow::Result<bool> {
+        let services = PathBuf::from(home_dir()?).join(SERVICES_DIR);
+        let Some(exe) = exe.to_str() else {
+            return Ok(false);
+        };
+        for (name, action) in
+            [(COPY_SERVICE_NAME, "copy"), (PASTE_SERVICE_NAME, "paste")]
+        {
+            let path = workflow_path(&services, name)
+                .join("Contents/Resources/document.wflow");
+            let command = escape_xml(&workflow_command(exe, action)?);
+            if !fs::read_to_string(path)?
+                .contains(&format!("<string>{command}</string>"))
+            {
+                return Ok(false);
+            }
+        }
+        Ok(true)
     }
 
     fn state() -> anyhow::Result<ContextMenuInstallState> {

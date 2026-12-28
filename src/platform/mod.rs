@@ -43,6 +43,14 @@ pub trait ContextMenu {
         Ok(ContextMenuInstallState::NotInstalled)
     }
 
+    /// Additional checks for integrations owned by the standalone binary.
+    fn matches_executable(_exe: &Path) -> anyhow::Result<bool> {
+        Ok(true)
+    }
+
+    /// Ask the desktop to rediscover newly installed entries.
+    fn refresh() {}
+
     /// Show or hide the "Paste with mcopy" entries.
     ///
     /// Called whenever the copy state changes, so the verb is only offered when
@@ -106,12 +114,12 @@ pub(crate) fn home_dir() -> anyhow::Result<String> {
         })
 }
 
-/// Install the context menu, replacing a stale version if one is present.
+/// Install or repair the context menu. Return whether registration changed.
 ///
 /// Refuses to register entries pointing at a path that is expected to
 /// disappear, because the resulting menu items would break silently. See
 /// [`location`].
-pub fn install_or_update_context_menu(exe_path: &Path) -> anyhow::Result<()> {
+pub fn install_or_update_context_menu(exe_path: &Path) -> anyhow::Result<bool> {
     let location = location::classify(exe_path);
     if let Some(reason) = location.blocking_reason() {
         anyhow::bail!(
@@ -120,9 +128,11 @@ pub fn install_or_update_context_menu(exe_path: &Path) -> anyhow::Result<()> {
         );
     }
 
-    if Platform::state()?.is_current_version() {
+    if Platform::state()?.is_current_version()
+        && Platform::matches_executable(exe_path)?
+    {
         log_info!("context menu already at version {CURRENT_VERSION}");
-        return Ok(());
+        return Ok(false);
     }
 
     Platform::uninstall()?;
@@ -131,7 +141,7 @@ pub fn install_or_update_context_menu(exe_path: &Path) -> anyhow::Result<()> {
         "context menu installed at version {CURRENT_VERSION} for {}",
         exe_path.display()
     );
-    Ok(())
+    Ok(true)
 }
 
 /// Reflect the current copy state in the shell menus.

@@ -175,10 +175,8 @@ async fn prepare_one(
     items: &[CopyItem],
     is_root: bool,
 ) -> io::Result<Option<Branch>> {
-    if is_root {
-        if let Some(parent) = dst.parent() {
-            fs::create_dir_all(parent).await?;
-        }
+    if is_root && let Some(parent) = dst.parent() {
+        fs::create_dir_all(parent).await?;
     }
     if control.is_cancelled() {
         return Ok(Some(Branch::Cancelled));

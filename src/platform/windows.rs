@@ -207,6 +207,35 @@ impl ContextMenu for WindowsMenu {
         Ok(ContextMenuInstallState::NotInstalled)
     }
 
+    fn matches_executable(exe: &Path) -> anyhow::Result<bool> {
+        let Some(exe) = exe.to_str() else {
+            return Ok(false);
+        };
+        let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+        for entry in MENU_ENTRIES {
+            let key = match hkcu.open_subkey_with_flags(entry.path, KEY_READ) {
+                Ok(key) => key,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                    return Ok(false);
+                },
+                Err(error) => return Err(error.into()),
+            };
+            let command = key
+                .open_subkey_with_flags("command", KEY_READ)
+                .and_then(|cmd| cmd.get_value::<String, _>(""));
+            if read_version(&key).as_deref() != Some(CURRENT_VERSION)
+                || key.get_value::<String, _>(EXE_PATH_VALUE).ok().as_deref()
+                    != Some(exe)
+                || !command.is_ok_and(|value| {
+                    value == entry.command_template.replace("{exe}", exe)
+                })
+            {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
     fn set_paste_available(available: bool) -> anyhow::Result<PasteVisibility> {
         let hkcu = RegKey::predef(HKEY_CURRENT_USER);
         set_paste_hidden(&hkcu, !available)?;

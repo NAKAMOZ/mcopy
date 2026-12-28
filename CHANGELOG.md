@@ -6,6 +6,10 @@ All notable user-facing changes to this project are documented in this file.
 
 ### Fixed
 
+- Repair missing file manager entries and stale executable paths on standalone
+  launches, keeping Paste available for pending selections.
+- Let slow update downloads finish while data keeps arriving. Discard incomplete
+  or unverified downloads before handing the package to the installer.
 - Leave newer system clipboard text intact when finishing or clearing a paste.
 - Keep temporarily inaccessible selections available for retry and report
   which sources are unavailable in `mcopy status`.
@@ -24,6 +28,11 @@ All notable user-facing changes to this project are documented in this file.
 - Resolve file and folder type conflicts for the affected branch while
   continuing to copy independent items.
 - Preserve modification times when copying large read-only files.
+
+### Build
+
+- Set the minimum supported Rust version to 1.88 and check it in CI.
+- Use the corrected StackSafe attribute macro with GPUI 0.2.
 
 ## [1.0.0] - 2026-12-27
 

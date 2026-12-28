@@ -26,6 +26,17 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  msrv:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@1.88.0
+      - uses: Swatinem/rust-cache@v2
+      - name: Check the minimum supported Rust version
+        run: cargo check --locked --all-targets
+      - name: Check the Microsoft Store build on the minimum Rust version
+        run: cargo check --locked --all-targets --features microsoft-store
+
   check:
     strategy:
       fail-fast: false
@@ -145,6 +156,7 @@ jobs:
           # runner doesn't have set up.
           "$appimage" --appimage-extract-and-run --version
           "$appimage" --appimage-extract-and-run status
+          bash scripts/test-appimage-menus.sh "$appimage"
 
           # The desktop entry and icon must both be named after the
           # application id, or software centres cannot pair them, and

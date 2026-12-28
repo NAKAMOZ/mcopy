@@ -213,10 +213,24 @@ pub fn finish_paste(
 /// Called at startup so a stale Paste verb left by a crash, an interrupted
 /// upgrade, or a reboot is corrected before the user sees it.
 pub fn resync_paste_visibility() {
-    let store = ClipboardStore::new();
-    // Prune stale records first, retaining visibility for locked selections.
-    store.load();
-    platform::sync_paste_visibility(store.has_payload());
+    ClipboardStore::new().resync_paste_visibility();
+}
+
+impl ClipboardStore {
+    /// Installations start with Paste hidden. Reapply the saved selection
+    /// after repairs as well as after a crash or reboot.
+    #[cfg(not(mcopy_store))]
+    pub fn prepare_context_menu(&self, exe: &Path) -> anyhow::Result<bool> {
+        let changed = platform::install_or_update_context_menu(exe)?;
+        self.resync_paste_visibility();
+        Ok(changed)
+    }
+
+    fn resync_paste_visibility(&self) {
+        // Prune stale records first, retaining visibility for locked selections.
+        self.load();
+        platform::sync_paste_visibility(self.has_payload());
+    }
 }
 
 /// Whether a copy into `target` could overwrite a selected source.
@@ -296,10 +310,10 @@ fn check_overlap(
             Some(name) => target.join(name),
             None => target.to_path_buf(),
         };
-        if let Ok(root) = canonical_entry(&output) {
-            if root != canonical {
-                outputs.insert(root);
-            }
+        if let Ok(root) = canonical_entry(&output)
+            && root != canonical
+        {
+            outputs.insert(root);
         }
         selected.push(canonical);
     }

@@ -1,0 +1,8 @@
+[package]
+name = "stacksafe-macro"
+version = "0.1.4+mcopy"
+edition = "2024"
+publish = false
+
+[dependencies]
+upstream = { package = "stacksafe-macro", version = "=1.0.3" }
