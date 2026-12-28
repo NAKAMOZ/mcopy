@@ -149,6 +149,7 @@ pub async fn run_paste(
     target: PathBuf,
     concurrency_override: Option<usize>,
     policy: Option<ConflictPolicy>,
+    verify: bool,
 ) -> anyhow::Result<()> {
     // Decode file:// URIs (e.g. Nautilus's NAUTILUS_SCRIPT_CURRENT_URI), undo
     // Explorer's command-line quoting artifact and keep verbatim paths intact.
@@ -221,6 +222,15 @@ pub async fn run_paste(
                 anyhow::bail!("{}", PasteRefusal::NothingToPaste.message());
             }
 
+            let verify = if verify { true } else {
+                progress_clone.set_totals(all_files.len(), all_files.iter().map(|item| item.size).sum());
+                tokio::select! {
+                    _ = &mut dismissed => return Ok(CopySummary::cancelled(all_files.len())),
+                    _ = controller_clone.cancelled() => return Ok(CopySummary::cancelled(all_files.len())),
+                    choice = progress_clone.choose_verification() => choice,
+                }
+            };
+            let controller_clone = controller_clone.with_verification(verify);
             loop {
                 let total_bytes: u64 =
                     all_files.iter().map(|item| item.size).sum();
@@ -492,6 +502,7 @@ async fn run_legacy(args: Args) -> anyhow::Result<()> {
         );
     }
     let resolver = ConflictResolver::new(policy);
+    let control = CopyController::new().with_verification(args.verify);
     let mut src = args
         .src
         .ok_or_else(|| anyhow::anyhow!("Source folder is required"))?;
@@ -583,7 +594,7 @@ async fn run_legacy(args: Args) -> anyhow::Result<()> {
             files,
             concurrency,
             Some(callback),
-            None,
+            Some(control),
             resolver,
         )
         .await?
@@ -593,9 +604,15 @@ async fn run_legacy(args: Args) -> anyhow::Result<()> {
         current.finish_and_clear();
     } else {
         // Copy without terminal progress bars.
-        copy_files_with_options(files, concurrency, None, None, resolver)
-            .await?
-            .ensure_success()?;
+        copy_files_with_options(
+            files,
+            concurrency,
+            None,
+            Some(control),
+            resolver,
+        )
+        .await?
+        .ensure_success()?;
     }
 
     let elapsed = start.elapsed();

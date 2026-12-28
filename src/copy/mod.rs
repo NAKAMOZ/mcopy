@@ -4,6 +4,7 @@ mod directories;
 mod error;
 mod progress;
 mod retry;
+mod verified;
 mod walk;
 
 pub use conflict::{
@@ -309,6 +310,11 @@ async fn copy_leaf(
                     ));
                 },
                 ConflictAction::Overwrite => {
+                    if control.verify && matches!(item.kind, CopyItemKind::File)
+                    {
+                        return verified::copy(item, control, on_chunk, true)
+                            .await;
+                    }
                     // A failed or cancelled transfer must leave the old file
                     // intact. Rename replaces a link without following it.
                     let staging = tempfile::tempdir_in(
@@ -333,7 +339,13 @@ async fn copy_leaf(
         if control.is_cancelled() {
             return Ok(ItemOutcome::Cancelled);
         }
-        match write_new(item, &item.dst, control, on_chunk).await {
+        let result =
+            if control.verify && matches!(item.kind, CopyItemKind::File) {
+                verified::copy(item, control, on_chunk, false).await
+            } else {
+                write_new(item, &item.dst, control, on_chunk).await
+            };
+        match result {
             Err(e) if e.kind() == ErrorKind::AlreadyExists => continue,
             result => return result,
         }

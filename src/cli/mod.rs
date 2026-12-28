@@ -23,6 +23,10 @@ pub struct Args {
     #[arg(long, value_enum, global = true)]
     pub on_conflict: Option<mcopy::ConflictPolicy>,
 
+    /// Compare SHA-256 checksums before publishing each file
+    #[arg(long, global = true)]
+    pub verify: bool,
+
     /// Disable the terminal progress bars
     #[arg(long)]
     pub no_progress: bool,

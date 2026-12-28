@@ -131,6 +131,13 @@ progress window opens showing the current file, an overall counter, and Pause an
 Cancel controls. It appears in the taskbar, Dock or window switcher, so you can
 minimize it and come back to it during a long copy.
 
+After scanning, choose **Copy** or **Copy + verify**. The latter checks every
+regular file with SHA-256. The bytes read during transfer must match both
+the source reread and the temporary output before publication. Source changes
+and damaged output are reported separately. Links are copied as links.
+Use `mcopy photos backup --verify` or `mcopy paste backup --verify` to select
+verification from the command line and skip the initial choice.
+
 When the copy finishes cleanly the window closes itself. If any items failed it
 stays open and lists each failed source, destination and reason. Choose
 **Retry failed** after fixing the problem. mcopy rechecks conflicts and only

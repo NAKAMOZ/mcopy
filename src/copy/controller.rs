@@ -7,6 +7,7 @@ use tokio::sync::Notify;
 /// rewriting the underlying file-copy algorithm.
 #[derive(Clone, Default)]
 pub struct CopyController {
+    pub(super) verify: bool,
     paused: Arc<AtomicBool>,
     cancelled: Arc<AtomicBool>,
     /// Wakes tasks parked in `wait_until_resumed` on resume or cancel, so the
@@ -17,6 +18,11 @@ pub struct CopyController {
 impl CopyController {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    pub fn with_verification(mut self, verify: bool) -> Self {
+        self.verify = verify;
+        self
     }
 
     pub fn pause(&self) {
@@ -43,7 +49,7 @@ impl CopyController {
         self.cancelled.load(Ordering::Acquire)
     }
 
-    pub(crate) async fn cancelled(&self) {
+    pub async fn cancelled(&self) {
         loop {
             let changed = self.notify.notified();
             if self.is_cancelled() {

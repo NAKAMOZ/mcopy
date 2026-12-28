@@ -190,20 +190,26 @@ impl Render for ProgressWindow {
         }
 
         let pause_controller = self.controller.clone();
+        let ready =
+            snapshot.waiting_to_start && !self.controller.is_cancelled();
         let pause_progress = self.progress.clone();
         let retry = snapshot.is_terminal() && !snapshot.details.is_empty();
         let primary_button = action_button(
             "pause-copy",
-            if retry {
+            if ready {
+                "Copy"
+            } else if retry {
                 "Retry failed"
             } else {
                 visual.primary_label
             },
             visual.primary_tone,
-            !retry && pause_disabled,
+            !ready && !retry && pause_disabled,
             &palette,
             move |_, window, _| {
-                if retry {
+                if ready {
+                    pause_progress.start(false);
+                } else if retry {
                     pause_progress.request_retry();
                 } else if pause_controller.is_paused() {
                     pause_controller.resume();
@@ -240,8 +246,20 @@ impl Render for ProgressWindow {
             },
         );
 
-        let open_log_button = if show_close_on_error
-            && crate::util::log::log_path().is_some()
+        let open_log_button = if ready {
+            let progress = self.progress.clone();
+            Some(
+                action_button(
+                    "verify-copy",
+                    "Copy + verify",
+                    ButtonTone::Outline,
+                    false,
+                    &palette,
+                    move |_, _, _| progress.start(true),
+                )
+                .into_any_element(),
+            )
+        } else if show_close_on_error && crate::util::log::log_path().is_some()
         {
             Some(
                 action_button(
@@ -262,7 +280,11 @@ impl Render for ProgressWindow {
             None
         };
 
-        let failure = snapshot.failure_summary();
+        let failure = if ready {
+            Some("Copy + verify checks each file before replacing the destination.".to_string())
+        } else {
+            snapshot.failure_summary()
+        };
         let failure_is_error = snapshot.failure_is_actionable();
         let stats_display = snapshot.transfer_stats();
 
@@ -324,7 +346,11 @@ impl Render for ProgressWindow {
                                         .gap_2()
                                         .child(brand_mark(&palette))
                                         .child(status_text(
-                                            visual.status_label.to_string(),
+                                            if ready {
+                                                "Ready to copy".into()
+                                            } else {
+                                                visual.status_label.to_string()
+                                            },
                                             visual.status_color,
                                         )),
                                     counter_display(
@@ -340,7 +366,14 @@ impl Render for ProgressWindow {
                                     &palette,
                                 ))
                                 .child(file_name_row(
-                                    file_display,
+                                    if ready {
+                                        format!(
+                                            "{} selected",
+                                            format_bytes(snapshot.total_bytes)
+                                        )
+                                    } else {
+                                        file_display
+                                    },
                                     stats_display,
                                     &palette,
                                 )),

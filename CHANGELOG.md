@@ -7,6 +7,8 @@ All notable user-facing changes to this project are documented in this file.
 ### Added
 
 - Inspect failed paths in the progress window and retry just those items.
+- Choose **Copy + verify** or pass `--verify` to check SHA-256 before
+  publishing a file. A mismatch leaves existing content intact.
 
 ### Fixed
 

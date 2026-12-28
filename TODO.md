@@ -4,9 +4,9 @@
 
 | Alan | Güncel durum |
 | --- | --- |
-| Son tamamlanan iş | F01 · Yalnızca başarısız öğeleri yeniden dene |
+| Son tamamlanan iş | F02 · İsteğe bağlı dosya bütünlüğü denetimi ekle |
 | Üzerinde çalışılan görev | Yok |
-| Sıradaki adım | **F02** · İsteğe bağlı dosya bütünlüğü denetimi ekle. |
+| Sıradaki adım | **F03** · Hedefteki boş alanı kontrol et. |
 | Engel veya bekleyen karar | H05 · Gerçek ağ paylaşımında çift yönlü kopyalama testi kullanıcı isteğiyle beklemede. |
 
 Sürüm numaraları önerilen çalışma sırasını gösterir. Önce doğrulanan hataları ele al. Sonraki aşamalarda ölçümlere ve test sonuçlarına göre öncelikleri güncelle.
@@ -165,10 +165,10 @@ Bu bölümdeki maddeler kod incelemesinden geliyor. Önce ilgili ortamda davran�
 
 **Hedef** — Eksik alanı erken bildirmek, kopyanın doğruluğunu sınamak ve yarıda kalan aktarımı güvenle sürdürmek.
 
-- [ ] **F02 · İsteğe bağlı dosya bütünlüğü denetimi ekle** · H02 sonrasında
-  - [ ] CLI ve pencere için doğrulama seçeneğini tasarla. Kaynağın aktarım sırasında değişmesiyle hedef içeriğinin bozulmasını ayrı bildir.
-  - [ ] Kaynak ile yazılan dosyanın içerik özetlerini karşılaştır. Üzerine yazarken mevcut hedefi doğrulama başarıyla bitene kadar koru.
-  - [ ] **Kabul** — Aynı boyutta fakat içeriği farklı bir test dosyası hatalı sayılıyor. Eski hedef korunuyor ve hata F01 listesinde görünüyor.
+- [x] **F02 · İsteğe bağlı dosya bütünlüğü denetimi ekle** · H02 sonrasında
+  - [x] CLI ve pencere için doğrulama seçeneğini tasarla. Kaynağın aktarım sırasında değişmesiyle hedef içeriğinin bozulmasını ayrı bildir.
+  - [x] Kaynak ile yazılan dosyanın içerik özetlerini karşılaştır. Üzerine yazarken mevcut hedefi doğrulama başarıyla bitene kadar koru.
+  - [x] **Kabul** — Aynı boyutta fakat içeriği farklı bir test dosyası hatalı sayılıyor. Eski hedef korunuyor ve hata F01 listesinde görünüyor.
 
 - [ ] **F03 · Hedefteki boş alanı kontrol et** · H06 ve P02 ile uyumlu çalışmalı
   - [ ] Atlanan dosyaları, geçici kopyaları ve üzerine yazma sırasında gereken ek alanı hesaba kat. Toplam henüz bilinmiyorsa tahminin sınırını belirt.
@@ -243,6 +243,7 @@ Yeni kayıtları en üste ekle. Tarih veya commit, görev kimliği, doğrulama s
 
 | Tarih veya commit | Görev | Yapılan ve doğrulanan | Sonraki adım veya engel |
 | --- | --- | --- | --- |
+| 2026-12-28 | F02 | Windows’ta 175 test ve Clippy geçti. Aynı uzunluktaki kaynak değişimi ve geçici çıktı bozukluğu ayrı sınıflandırıldı. Eski hedef korundu, yalnızca hatalı dosya yeniden denendi. CLI’da boş ve küçük dosyalar doğrulandı. | F03 · Geçici dosya ve atlama kararlarını alan hesabına kat. |
 | 2026-12-28 | F01 | Windows’ta 198 test ve Clippy geçti. Kilit kalkınca yalnızca başarısız dosya yazıldı. Düzenlenmiş başarılı çıktı ve bilerek atlanan dosya korundu. Sonradan oluşan çakışma tekrar değerlendirildi. | F02 · Kaynak değişimini ve bozuk çıktıyı ayır. |
 | 2026-12-28 | R09 | `cargo tree` ve `cargo report future-incompatibilities` ile E0365, GPUI 0.2.2 → StackSafe 0.1.4 → proc-macro-error2 2.0.1 zincirinde doğrulandı. Uyumlu güncelleme bulunmadı. Ayrı GPUI 0.3 denemesi pencere API’sinde değişiklik gerektirdi. [Uyumluluk katmanı](compat/stacksafe-macro/src/lib.rs) aynı çağrıları üreten yayımlanmış 1.0.3 makrosunu kullanıyor. İki Windows yapısında da `--future-incompat-report` sıfır bağımlılık bildirdi. | GPUI, StackSafe 0.1’i bıraktığında yerel Cargo yamasını kaldır ve testleri tekrarla. |
 | 2026-12-28 | R08 | Rust 1.85.0 kilitli derlemede `ar_archive_writer 0.5.1` içindeki zincirli `let` koşullarında E0658 verdi. Projedeki yol kodu da bu sözdizimini kullanıyor. Rust 1.88.0 ile Windows’ta iki yapılandırmanın `check --all-targets` ve `build` denetimleri, Linux’ta menü testleri ve AppImage derlemesi geçti. | CI, Windows’ta iki yapılandırmayı 1.88.0 ile denetliyor. Üç platformda kararlı Rust testleri sürüyor. |

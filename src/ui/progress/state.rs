@@ -21,6 +21,7 @@ enum TerminalState {
 /// active elapsed timing, and the terminal markers); counters live in lock-free
 /// atomics alongside.
 struct CopyProgressShared {
+    start: Option<tokio::sync::oneshot::Sender<bool>>,
     details: Arc<[String]>,
     current_file: String,
     terminal_state: Option<TerminalState>,
@@ -73,6 +74,7 @@ fn saturating_dec(counter: &AtomicUsize) {
 
 #[derive(Clone)]
 pub(crate) struct CopyProgressSnapshot {
+    pub waiting_to_start: bool,
     pub details: Arc<[String]>,
     pub current_file: String,
     pub completed_files: usize,
@@ -111,6 +113,7 @@ impl CopyProgress {
                 skipped_bytes: AtomicU64::new(0),
                 total_bytes: AtomicU64::new(total_bytes),
                 shared: Mutex::new(CopyProgressShared {
+                    start: None,
                     details: Arc::default(),
                     current_file: String::new(),
                     terminal_state: None,
@@ -267,6 +270,23 @@ impl CopyProgress {
         }
     }
 
+    pub async fn choose_verification(&self) -> bool {
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        {
+            let mut shared = self.inner.shared.lock().unwrap();
+            shared.active_since = None;
+            shared.start = Some(tx);
+        }
+        self.inner.notify.notify_waiters();
+        rx.await.unwrap_or(false)
+    }
+
+    pub(super) fn start(&self, verify: bool) {
+        if let Some(tx) = self.inner.shared.lock().unwrap().start.take() {
+            let _ = tx.send(verify);
+        }
+    }
+
     pub async fn retry_requested(&self) {
         self.inner.retry.notified().await;
     }
@@ -363,6 +383,8 @@ impl CopyProgress {
             matches!(shared.terminal_state, Some(TerminalState::Failed(_)));
 
         CopyProgressSnapshot {
+            waiting_to_start: shared.start.is_some()
+                && shared.terminal_state.is_none(),
             details: shared.details.clone(),
             current_file: shared.current_file.clone(),
             completed_files,

@@ -21,6 +21,8 @@ use std::io;
 pub enum CopyErrorKind {
     /// Anything not worth calling out individually.
     Other,
+    SourceChanged,
+    VerificationFailed,
     /// The source disappeared between planning and copying.
     NotFound,
     /// A remote share or device is temporarily unreachable.
@@ -72,6 +74,8 @@ impl CopyErrorKind {
     /// Short phrase naming the cause, for the progress banner.
     pub fn describe(self) -> &'static str {
         match self {
+            Self::SourceChanged => "source changed during copy",
+            Self::VerificationFailed => "destination checksum mismatch",
             Self::PermissionDenied => "permission denied",
             Self::NotFound => "source no longer exists",
             Self::Unavailable => "drive or network share unavailable",
@@ -88,6 +92,12 @@ impl CopyErrorKind {
     /// in System Settings rather than in `chmod`, so it is worth naming.
     pub fn hint(self) -> Option<&'static str> {
         match self {
+            Self::SourceChanged => {
+                Some("Wait for the file to stop changing and retry.")
+            },
+            Self::VerificationFailed => {
+                Some("Check the destination drive and retry.")
+            },
             Self::Unavailable => {
                 Some("Reconnect the drive or network share and retry.")
             },
