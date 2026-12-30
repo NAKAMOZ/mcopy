@@ -4,46 +4,99 @@ use super::{
     CopyItem, ItemOutcome, preserve_metadata,
 };
 use sha2::{Digest, Sha256};
-use std::{io, path::Path};
-use tokio::{
-    fs,
-    io::{AsyncReadExt, AsyncWriteExt},
+use std::{
+    fs::{self, File},
+    io::{self, Read, Write},
+    path::Path,
 };
+use tokio::sync::{mpsc, oneshot};
 
-/// A regular entry may have changed since discovery. Open the leaf itself
-/// and check its handle before reading any data from it.
-pub(super) async fn open_regular(path: &Path) -> io::Result<fs::File> {
-    let mut options = fs::OpenOptions::new();
-    options.read(true);
-    #[cfg(unix)]
-    {
-        use rustix::fs::OFlags;
-        options
-            .custom_flags((OFlags::NOFOLLOW | OFlags::NONBLOCK).bits() as i32);
+/// One blocking job per file instead of a round trip to Tokio for every
+/// read, write and metadata query. Keep callbacks on the calling task.
+/// Acknowledging each report preserves the pause/cancel boundary, including
+/// when the callback itself cancels. Dropping the caller closes the channel.
+struct Worker {
+    control: CopyController,
+    reports: mpsc::Sender<(u64, oneshot::Sender<()>)>,
+}
+
+async fn run_io<T: Send + 'static>(
+    control: &CopyController,
+    on_chunk: &(dyn Fn(u64) + Sync),
+    work: impl FnOnce(&Worker) -> io::Result<T> + Send + 'static,
+) -> io::Result<T> {
+    let (reports, mut rx) = mpsc::channel(1);
+    let worker = Worker {
+        control: control.clone(),
+        reports,
+    };
+    let job = tokio::task::spawn_blocking(move || work(&worker));
+    while let Some((bytes, ack)) = rx.recv().await {
+        if bytes != 0 {
+            on_chunk(bytes);
+        }
+        control.wait_until_resumed().await;
+        let _ = ack.send(());
     }
-    #[cfg(windows)]
-    options.custom_flags(
-        windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT,
-    );
-    let file = options.open(path).await?;
-    if !file.metadata().await?.is_file() {
-        return Err(io::Error::other("Expected a regular file"));
+    job.await?
+}
+
+impl Worker {
+    fn cancelled(&self) -> bool {
+        self.control.is_cancelled() || self.reports.is_closed()
     }
-    Ok(file)
+
+    fn proceed(&self, delta: u64) -> bool {
+        if self.cancelled() {
+            return false;
+        }
+        if delta == 0 && !self.control.is_paused() {
+            return true;
+        }
+        let (ack, rx) = oneshot::channel();
+        self.reports.blocking_send((delta, ack)).is_ok()
+            && rx.blocking_recv().is_ok()
+            && !self.cancelled()
+    }
+}
+
+// Open the leaf itself and check its handle before reading any data.
+pub(super) async fn open_regular(path: &Path) -> io::Result<tokio::fs::File> {
+    let path = path.to_owned();
+    tokio::task::spawn_blocking(move || {
+        open_file(&path, false).map(tokio::fs::File::from_std)
+    })
+    .await?
 }
 
 pub(super) async fn digest(
     path: &Path,
     control: &CopyController,
+) -> io::Result<Option<Hash>> {
+    let path = path.to_owned();
+    run_io(control, &|_| {}, move |worker| {
+        let file = open_file(&path, false)?;
+        let mut buf = buffer(file.metadata()?.len());
+        read_hash(&file, worker, &mut buf)
+    })
+    .await
+}
+
+fn buffer(len: u64) -> Vec<u8> {
+    vec![0; len.clamp(4096, COPY_BUFFER_SIZE as u64) as usize]
+}
+
+fn read_hash(
+    file: &File,
+    worker: &Worker,
     buf: &mut [u8],
-) -> io::Result<Option<[u8; 32]>> {
-    let file = open_regular(path).await?;
-    let length = file.metadata().await?.len();
+) -> io::Result<Option<Hash>> {
+    let _input = worker.control.workers.opened();
+    let length = file.metadata()?.len();
     let mut input = file.take(length.saturating_add(1));
-    let _input = control.workers.opened();
     let mut hash = Sha256::new();
-    while control.wait_until_resumed().await {
-        let n = input.read(buf).await?;
+    while worker.proceed(0) {
+        let n = input.read(buf)?;
         if n == 0 {
             return Ok(Some(hash.finalize().into()));
         }
@@ -56,8 +109,8 @@ fn mismatch(kind: CopyErrorKind) -> ItemOutcome {
     ItemOutcome::Failed(kind, kind.describe().into())
 }
 
-/// Never follow a link when reopening a stage for writing or publication.
-pub(super) fn open_stage(
+/// Never follow a link when opening a source, destination or stage.
+pub(super) fn open_file(
     path: &Path,
     writable: bool,
 ) -> io::Result<std::fs::File> {
@@ -84,7 +137,7 @@ pub(super) fn open_stage(
     }
     let file = options.open(path)?;
     if !file.metadata()?.is_file() {
-        return Err(io::Error::other("Temporary file was replaced"));
+        return Err(io::Error::other("Expected a regular file"));
     }
     Ok(file)
 }
@@ -145,24 +198,32 @@ impl Destination {
         path: &Path,
         control: &CopyController,
     ) -> io::Result<Option<Self>> {
-        let meta = match fs::symlink_metadata(path).await {
+        let path = path.to_owned();
+        run_io(control, &|_| {}, move |worker| {
+            Self::snapshot(&path, worker)
+        })
+        .await
+    }
+
+    fn snapshot(path: &Path, worker: &Worker) -> io::Result<Option<Self>> {
+        let meta = match fs::symlink_metadata(path) {
             Ok(meta) => meta,
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
             Err(e) => return Err(e),
         };
         if meta.is_symlink() {
-            return Ok(Some(Self::Link(fs::read_link(path).await?)));
+            return Ok(Some(Self::Link(fs::read_link(path)?)));
         }
         if !meta.is_file() {
             return Ok(None);
         }
-        let mut buf = vec![0; COPY_BUFFER_SIZE];
-        let Some(hash) = digest(path, control, &mut buf).await? else {
+        let mut buf = buffer(meta.len());
+        let file = open_file(path, false)?;
+        let Some(hash) = read_hash(&file, worker, &mut buf)? else {
             return Ok(None);
         };
         #[cfg(windows)]
-        let Some(streams) =
-            stream_hashes(path, None, control, &mut buf).await?
+        let Some(streams) = stream_hashes(&file, path, None, worker, &mut buf)?
         else {
             return Ok(None);
         };
@@ -186,68 +247,133 @@ impl Destination {
 
 /// Limit reads to the length observed at open. A growing file must not
 /// consume the entire destination while we wait for EOF.
-async fn transfer(
-    mut input: fs::File,
-    mut output: fs::File,
-    control: &CopyController,
-    buf: &mut [u8],
-    on_chunk: &(dyn Fn(u64) + Sync),
+fn transfer(
+    input: &File,
+    mut output: File,
+    worker: &Worker,
+    buf: &mut Vec<u8>,
+    report: bool,
 ) -> io::Result<Option<(Hash, u64)>> {
-    let _input = control.workers.opened();
-    let _output = control.workers.opened();
-    let mut remaining = input.metadata().await?.len();
+    let _input = worker.control.workers.opened();
+    let _output = worker.control.workers.opened();
+    let length = input.metadata()?.len();
+    let mut copy =
+        |update: &mut dyn FnMut(&mut Vec<u8>, usize) -> io::Result<()>| {
+            write_data(input, &mut output, length, worker, buf, report, update)
+        };
+
+    // When there is spare capacity, hash the last buffer while the next
+    // one is being copied. Only the hashing thread owns a submitted buffer.
+    // Both buffers circulate in order and the writer cannot outrun the hash.
+    if length >= super::CHUNKED_COPY_THRESHOLD
+        && let Some(_slot) = worker.control.workers.spare_for_hashing()
+    {
+        use std::sync::mpsc::sync_channel;
+        let result = std::thread::scope(|scope| -> io::Result<_> {
+            let (submit, chunks) = sync_channel::<(Vec<u8>, usize)>(1);
+            let (recycle, spare) = sync_channel(2);
+            let Ok(task) =
+                std::thread::Builder::new().spawn_scoped(scope, move || {
+                    let mut hash = Sha256::new();
+                    let _ = recycle.send(buffer(length));
+                    for (chunk, n) in chunks {
+                        hash.update(&chunk[..n]);
+                        if recycle.send(chunk).is_err() {
+                            break;
+                        }
+                    }
+                    Hash::from(hash.finalize())
+                })
+            else {
+                return Ok(None);
+            };
+            let pending = copy(&mut |buf: &mut Vec<u8>, n| {
+                submit
+                    .send((std::mem::take(buf), n))
+                    .map_err(|_| io::Error::other("Hash worker stopped"))?;
+                *buf = spare
+                    .recv()
+                    .map_err(|_| io::Error::other("Hash worker stopped"))?;
+                Ok(())
+            })?;
+            drop(submit);
+            let hash = task
+                .join()
+                .map_err(|_| io::Error::other("Hash worker failed"))?;
+            Ok(Some(pending.map(|bytes| (hash, bytes))))
+        })?;
+        if let Some(result) = result {
+            return Ok(result);
+        }
+    }
     let mut hash = Sha256::new();
+    let pending = copy(&mut |buf: &mut Vec<u8>, n| {
+        hash.update(&buf[..n]);
+        Ok(())
+    })?;
+    Ok(pending.map(|pending| (hash.finalize().into(), pending)))
+}
+
+fn write_data(
+    mut input: &File,
+    output: &mut File,
+    mut remaining: u64,
+    worker: &Worker,
+    buf: &mut Vec<u8>,
+    report: bool,
+    update: &mut dyn FnMut(&mut Vec<u8>, usize) -> io::Result<()>,
+) -> io::Result<Option<u64>> {
     let mut pending = 0;
     while remaining != 0 {
-        if !control.wait_until_resumed().await {
+        if !worker.proceed(0) {
             return Ok(None);
         }
         let count = remaining.min(buf.len() as u64) as usize;
-        let n = input.read(&mut buf[..count]).await?;
+        let n = input.read(&mut buf[..count])?;
         if n == 0 {
             return Ok(None);
         }
-        hash.update(&buf[..n]);
-        output.write_all(&buf[..n]).await?;
+        output.write_all(&buf[..n])?;
+        update(buf, n)?;
         #[cfg(test)]
-        if control.simulate_disk_full {
+        if worker.control.simulate_disk_full {
             return Err(io::ErrorKind::StorageFull.into());
         }
         remaining -= n as u64;
         pending += n as u64;
-        if pending >= CHUNK_REPORT_INTERVAL {
-            on_chunk(pending);
+        if report && pending >= CHUNK_REPORT_INTERVAL {
+            if !worker.proceed(pending) {
+                return Ok(None);
+            }
             pending = 0;
         }
     }
-    output.flush().await?;
-    output.sync_all().await?;
-    Ok(Some((hash.finalize().into(), pending)))
+    output.flush()?;
+    output.sync_all()?;
+    Ok(Some(pending))
 }
 
 #[cfg(windows)]
 type StreamHashes = Vec<(std::ffi::OsString, Hash)>;
 
 #[cfg(windows)]
-async fn stream_hashes(
+fn stream_hashes(
+    main: &File,
     file: &Path,
     stage: Option<&Path>,
-    control: &CopyController,
-    buf: &mut [u8],
+    worker: &Worker,
+    buf: &mut Vec<u8>,
 ) -> io::Result<Option<StreamHashes>> {
     use super::streams;
     let mut result = Vec::new();
-    for name in streams::names(file).await? {
-        let path = streams::path(file, &name);
+    let names = streams::names_for(main, file)?;
+    for name in names {
+        let input = open_file(&streams::path(file, &name), false)?;
         let hash = if let Some(stage) = stage {
-            let input = open_regular(&path).await?;
-            let output =
-                fs::File::create_new(streams::path(stage, &name)).await?;
-            transfer(input, output, control, buf, &|_| {})
-                .await?
-                .map(|(h, _)| h)
+            let output = File::create_new(streams::path(stage, &name))?;
+            transfer(&input, output, worker, buf, false)?.map(|(h, _)| h)
         } else {
-            digest(&path, control, buf).await?
+            read_hash(&input, worker, buf)?
         };
         let Some(hash) = hash else { return Ok(None) };
         result.push((name, hash));
@@ -263,91 +389,153 @@ fn source_changed(control: &CopyController) -> ItemOutcome {
     }
 }
 
+/// Hash the two fresh reads independently. Never start verification before
+/// the output has been flushed and synced. Explicit worker limits stay serial
+/// within a file. If an extra thread is unavailable, use the same checks inline.
+fn verify_main(
+    source: &File,
+    stage: &File,
+    worker: &Worker,
+    buf: &mut [u8],
+    size: u64,
+    expected: Hash,
+) -> io::Result<Option<ItemOutcome>> {
+    let control = &worker.control;
+    let check_source = |buf: &mut [u8]| -> io::Result<Option<ItemOutcome>> {
+        Ok((read_hash(source, worker, buf)? != Some(expected))
+            .then(|| source_changed(control)))
+    };
+    let check_stage = |buf: &mut [u8]| -> io::Result<Option<ItemOutcome>> {
+        Ok(match read_hash(stage, worker, buf)? {
+            None => Some(ItemOutcome::Cancelled),
+            Some(actual) if actual != expected => {
+                Some(mismatch(CopyErrorKind::VerificationFailed))
+            },
+            _ => None,
+        })
+    };
+    if !control.verify {
+        return check_source(buf);
+    }
+    if size >= super::CHUNKED_COPY_THRESHOLD
+        && let Some(_slot) = control.workers.spare_for_hashing()
+    {
+        return std::thread::scope(|scope| {
+            let task = std::thread::Builder::new()
+                .spawn_scoped(scope, || check_stage(&mut buffer(size)));
+            let source_result = check_source(buf)?;
+            let output_result = match task {
+                Ok(task) => task.join().map_err(|_| {
+                    io::Error::other("Verification worker failed")
+                })?,
+                Err(_) => check_stage(buf),
+            };
+            Ok(source_result.or(output_result?))
+        });
+    }
+    match check_source(buf)? {
+        None => check_stage(buf),
+        failure => Ok(failure),
+    }
+}
+
 pub(super) async fn copy(
     item: &CopyItem,
     control: &CopyController,
     on_chunk: &(dyn Fn(u64) + Sync),
-    original: Option<&Destination>,
+    original: Option<Destination>,
 ) -> io::Result<ItemOutcome> {
-    let before = fs::symlink_metadata(&item.src).await?;
+    let item = item.clone();
+    run_io(control, on_chunk, move |worker| {
+        copy_file(&item, worker, original)
+    })
+    .await
+}
+
+fn copy_file(
+    item: &CopyItem,
+    worker: &Worker,
+    original: Option<Destination>,
+) -> io::Result<ItemOutcome> {
+    let control = &worker.control;
+    let before = fs::symlink_metadata(&item.src)?;
     if !before.is_file() || before.len() != item.size {
         return Ok(source_changed(control));
     }
-    let input = open_regular(&item.src).await?;
+    let input = open_file(&item.src, false)?;
     let dir = item.dst.parent().unwrap_or(Path::new("."));
     let temp = tempfile::Builder::new()
         .prefix(".mcopy-")
         .tempfile_in(dir)?;
     let id = identity(temp.as_file())?;
     let (file, mut stage) = temp.into_parts();
-    let mut buf = vec![0; COPY_BUFFER_SIZE];
+    let mut buf = buffer(item.size);
     let Some((expected, pending)) =
-        transfer(input, fs::File::from_std(file), control, &mut buf, on_chunk)
-            .await?
+        transfer(&input, file, worker, &mut buf, true)?
     else {
         return Ok(source_changed(control));
     };
-
     #[cfg(windows)]
     let Some(streams) =
-        stream_hashes(&item.src, Some(&stage), control, &mut buf).await?
+        stream_hashes(&input, &item.src, Some(&stage), worker, &mut buf)?
     else {
         return Ok(source_changed(control));
     };
-    // Even a source-only check must reject a mixture of two revisions.
-    let Some(source) = digest(&item.src, control, &mut buf).await? else {
-        return Ok(ItemOutcome::Cancelled);
-    };
-    if source != expected {
-        return Ok(source_changed(control));
-    }
-    #[cfg(windows)]
-    if stream_hashes(&item.src, None, control, &mut buf)
-        .await?
-        .as_ref()
-        != Some(&streams)
-    {
-        return Ok(source_changed(control));
-    }
-    let file = open_stage(&stage, true)?;
+    drop(input);
+
+    // Reopen the source by name to detect replacement. Read back the
+    // freshly opened stage through its checked, write-protected handle.
+    let file = open_file(&stage, true)?;
     if identity(&file)? != id {
         stage.disable_cleanup(true);
         return Ok(mismatch(CopyErrorKind::VerificationFailed));
     }
-    if control.verify {
-        let Some(written) = digest(&stage, control, &mut buf).await? else {
-            return Ok(ItemOutcome::Cancelled);
-        };
-        if written != expected {
-            return Ok(mismatch(CopyErrorKind::VerificationFailed));
-        }
+    // Unix has no Windows-style deny-write share mode. Also catch changes
+    // made after an early completion of the parallel output reread.
+    #[cfg(unix)]
+    let change_time = |meta: fs::Metadata| {
+        use std::os::unix::fs::MetadataExt;
+        (meta.ctime(), meta.ctime_nsec())
+    };
+    #[cfg(unix)]
+    let staged_at = change_time(file.metadata()?);
+    let source = open_file(&item.src, false)?;
+    if let Some(failure) =
+        verify_main(&source, &file, worker, &mut buf, item.size, expected)?
+    {
+        return Ok(failure);
     }
     #[cfg(windows)]
-    if stream_hashes(&stage, None, control, &mut buf)
-        .await?
-        .as_ref()
+    if stream_hashes(&source, &item.src, None, worker, &mut buf)?.as_ref()
         != Some(&streams)
     {
-        return Ok(if control.is_cancelled() {
+        return Ok(source_changed(control));
+    }
+    drop(source);
+    #[cfg(windows)]
+    if stream_hashes(&file, &stage, None, worker, &mut buf)?.as_ref()
+        != Some(&streams)
+    {
+        return Ok(if worker.cancelled() {
             ItemOutcome::Cancelled
         } else {
             mismatch(CopyErrorKind::VerificationFailed)
         });
     }
 
-    if !control.wait_until_resumed().await {
+    if !worker.proceed(0) {
         return Ok(ItemOutcome::Cancelled);
     }
-    if let Some(original) = original
-        && !original.unchanged(&item.dst, control).await?
+    if let Some(original) = original.as_ref()
+        && Destination::snapshot(&item.dst, worker)?.as_ref() != Some(original)
     {
-        return Ok(if control.is_cancelled() {
+        return Ok(if worker.cancelled() {
             ItemOutcome::Cancelled
         } else {
             destination_changed()
         });
     }
-    let after = fs::symlink_metadata(&item.src).await?;
+    let after = fs::symlink_metadata(&item.src)?;
     if !after.is_file()
         || after.len() != before.len()
         || before.modified()? != after.modified()?
@@ -360,11 +548,15 @@ pub(super) async fn copy(
     if !metadata.is_file() || metadata.len() != item.size {
         return Ok(mismatch(CopyErrorKind::VerificationFailed));
     }
-    if identity(&open_stage(&stage, false)?)? != id {
+    #[cfg(unix)]
+    if change_time(metadata) != staged_at {
+        return Ok(mismatch(CopyErrorKind::VerificationFailed));
+    }
+    if identity(&open_file(&stage, false)?)? != id {
         stage.disable_cleanup(true);
         return Ok(mismatch(CopyErrorKind::VerificationFailed));
     }
-    if control.is_cancelled() {
+    if worker.cancelled() {
         return Ok(ItemOutcome::Cancelled);
     }
     if original.is_some() {

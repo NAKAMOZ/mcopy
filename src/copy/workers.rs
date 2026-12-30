@@ -88,6 +88,17 @@ impl Workers {
     pub fn opened(&self) -> Guard<'_> {
         self.files.enter()
     }
+    /// Only overlap I/O and hashing when automatic mode has an idle slot.
+    /// Never wait for a second permit while holding the first.
+    pub fn spare_for_hashing(
+        &self,
+    ) -> Option<(SemaphorePermit<'_>, Guard<'_>)> {
+        if !self.adaptive {
+            return None;
+        }
+        let permit = self.slots.try_acquire().ok()?;
+        Some((permit, self.tasks.enter()))
+    }
     pub fn peaks(&self) -> Peaks {
         Peaks {
             tasks: self.tasks.peak.load(Relaxed),
@@ -126,6 +137,19 @@ impl Tuning {
         }
         self.sample += 1;
     }
+}
+
+#[test]
+fn hashing_never_waits_for_capacity_or_expands_fixed_jobs() {
+    assert!(Workers::new(Some(4)).spare_for_hashing().is_none());
+    let workers = Workers::new(None);
+    let slots: Vec<_> = (0..workers.limit)
+        .map(|_| workers.spare_for_hashing().unwrap())
+        .collect();
+    assert!(workers.spare_for_hashing().is_none());
+    assert_eq!(workers.peaks().tasks, workers.limit);
+    drop(slots);
+    assert!(workers.spare_for_hashing().is_some());
 }
 
 #[test]

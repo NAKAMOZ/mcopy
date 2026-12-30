@@ -68,6 +68,128 @@ async fn mixed_revisions_never_replace_a_good_file() -> anyhow::Result<()> {
 }
 
 #[tokio::test]
+async fn automatic_large_rereads_distinguish_source_and_output_corruption()
+-> anyhow::Result<()> {
+    for change_source in [false, true] {
+        let temp = tempfile::tempdir()?;
+        let src = temp.path().join("data");
+        let out = temp.path().join("out");
+        fs::create_dir(&out)?;
+        fs::write(&src, vec![b'A'; 4 * MIB + 1])?;
+        fs::write(out.join("data"), b"old")?;
+        let items = collect_files(&src, &out).await?;
+        let dir = out.clone();
+        let summary = copy_files_with_progress(
+            items,
+            4,
+            Some(first_chunk(move || {
+                if change_source {
+                    edit_ends(&src);
+                } else {
+                    let stage = fs::read_dir(&dir)
+                        .unwrap()
+                        .map(|entry| entry.unwrap().path())
+                        .find(|path| path != &dir.join("data"))
+                        .unwrap();
+                    edit_ends(&stage);
+                }
+            })),
+            Some(CopyController::new().with_workers(None)),
+        )
+        .await?;
+        check_failure(
+            summary,
+            if change_source {
+                CopyErrorKind::SourceChanged
+            } else {
+                CopyErrorKind::VerificationFailed
+            },
+        );
+        assert_eq!(fs::read(out.join("data"))?, b"old");
+        assert_eq!(fs::read_dir(out)?.count(), 1);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn pausing_at_a_chunk_stops_writes_until_resume_or_cancel()
+-> anyhow::Result<()> {
+    use std::sync::Arc;
+    use tokio::sync::Notify;
+    for cancel in [false, true] {
+        let temp = tempfile::tempdir()?;
+        let src = temp.path().join("data");
+        let out = temp.path().join("out");
+        fs::create_dir(&out)?;
+        fs::write(&src, vec![7; 4 * MIB])?;
+        let items = collect_files(&src, &out).await?;
+        let control = CopyController::new().with_workers(None);
+        let paused = Arc::new(Notify::new());
+        let signal = paused.clone();
+        let handle = control.clone();
+        let copying = copy_files_with_progress(
+            items,
+            4,
+            Some(first_chunk(move || {
+                handle.pause();
+                signal.notify_one();
+            })),
+            Some(control.clone()),
+        );
+        let decide = async {
+            paused.notified().await;
+            let stage = fs::read_dir(&out).unwrap().next().unwrap().unwrap();
+            // Windows directory enumeration can cache the initial size
+            // until the writer closes. Inspect the actual bytes instead.
+            assert_eq!(fs::read(stage.path()).unwrap().len(), MIB);
+            assert!(!out.join("data").exists());
+            if cancel {
+                control.cancel()
+            } else {
+                control.resume()
+            }
+        };
+        let (result, ()) = tokio::join!(copying, decide);
+        let result = result?;
+        assert_eq!(result.was_cancelled, cancel);
+        if !cancel {
+            result.ensure_success()?;
+            assert!(fs::read(out.join("data"))? == fs::read(&src)?);
+        }
+        assert_eq!(fs::read_dir(out)?.count(), usize::from(!cancel));
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+#[tokio::test]
+async fn an_unexpected_named_stream_on_the_stage_prevents_publication()
+-> anyhow::Result<()> {
+    let temp = tempfile::tempdir()?;
+    let src = temp.path().join("data");
+    let out = temp.path().join("out");
+    fs::create_dir(&out)?;
+    fs::write(&src, vec![7; 2 * MIB])?;
+    let items = collect_files(&src, &out).await?;
+    let dir = out.clone();
+    let result = copy_files_with_progress(
+        items,
+        1,
+        Some(first_chunk(move || {
+            let stage = fs::read_dir(&dir).unwrap().next().unwrap().unwrap();
+            let mut name = stage.path().into_os_string();
+            name.push(":extra");
+            fs::write(name, b"extra").unwrap();
+        })),
+        None,
+    )
+    .await?;
+    check_failure(result, CopyErrorKind::VerificationFailed);
+    assert_eq!(fs::read_dir(out)?.count(), 0);
+    Ok(())
+}
+
+#[tokio::test]
 async fn streaming_detects_growth_and_truncation_and_cleans_up()
 -> anyhow::Result<()> {
     for length in [MIB, 6 * MIB] {

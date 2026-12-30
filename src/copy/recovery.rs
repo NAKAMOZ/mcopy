@@ -5,7 +5,7 @@ use super::{
     ItemOutcome, ProgressCallback, ProgressPhase, ProgressUpdate,
     directories::DirectoryPlan,
     space,
-    verified::{digest, identity, open_regular, open_stage},
+    verified::{digest, identity, open_file, open_regular},
 };
 use crate::clipboard::{ClipboardStore, PasteLock};
 use anyhow::{Context, Result, bail, ensure};
@@ -93,11 +93,7 @@ fn save(dir: &Path, name: &str, value: &impl Serialize) -> Result<()> {
     Ok(())
 }
 
-async fn stamp(
-    path: &Path,
-    c: &CopyController,
-    buf: &mut [u8],
-) -> Result<Option<Stamp>> {
+async fn stamp(path: &Path, c: &CopyController) -> Result<Option<Stamp>> {
     let meta = match tokio::fs::symlink_metadata(path).await {
         Ok(m) => m,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
@@ -114,7 +110,7 @@ async fn stamp(
         "Resumable copies cannot checkpoint named streams. Use a direct copy for {}",
         path.display()
     );
-    let hash = digest(path, c, buf).await?.context("Copy cancelled")?;
+    let hash = digest(path, c).await?.context("Copy cancelled")?;
     Ok(Some(Stamp {
         size: meta.len(),
         modified: meta.modified()?,
@@ -145,7 +141,7 @@ impl Partial {
             self.path.symlink_metadata()?.is_file(),
             "Temporary file was replaced"
         );
-        let file = open_stage(&self.path, writable)?;
+        let file = open_file(&self.path, writable)?;
         ensure!(
             identity(&file)? == self.identity,
             "Temporary file identity changed"
@@ -284,7 +280,6 @@ impl Recovery {
             files: vec![],
             directories: vec![],
         };
-        let mut buf = vec![0; super::COPY_BUFFER_SIZE];
         let mut names: std::collections::HashSet<_> =
             items.iter().map(|i| i.dst.clone()).collect();
         let mut skipped = 0usize;
@@ -327,10 +322,9 @@ impl Recovery {
                     _ => {},
                 }
             }
-            let source = stamp(&item.src, c, &mut buf)
-                .await?
-                .context("Source disappeared")?;
-            let original = stamp(&item.dst, c, &mut buf).await?;
+            let source =
+                stamp(&item.src, c).await?.context("Source disappeared")?;
+            let original = stamp(&item.dst, c).await?;
             let parent = item
                 .dst
                 .parent()
@@ -397,12 +391,11 @@ impl Recovery {
                 "Destination directory changed"
             );
             ensure!(
-                stamp(&item.src, c, &mut buf).await?.as_ref()
-                    == Some(&item.source),
+                stamp(&item.src, c).await?.as_ref() == Some(&item.source),
                 "Source changed: {}",
                 item.src.display()
             );
-            let dst = stamp(&item.dst, c, &mut buf).await?;
+            let dst = stamp(&item.dst, c).await?;
             let published =
                 dst.as_ref().is_some_and(|s| s.hash == item.source.hash);
             if index < cursor.done {
@@ -516,13 +509,13 @@ impl Recovery {
             }
             ensure!(
                 Hash::from(hash.finalize()) == item.source.hash
-                    && stamp(&item.src, c, &mut buf).await?.as_ref()
+                    && stamp(&item.src, c).await?.as_ref()
                         == Some(&item.source),
                 "Source changed: {}",
                 item.src.display()
             );
             ensure!(
-                digest(&path, c, &mut buf).await? == Some(item.source.hash),
+                digest(&path, c).await? == Some(item.source.hash),
                 "Output verification failed"
             );
             #[cfg(windows)]
@@ -531,7 +524,7 @@ impl Recovery {
                 "Unexpected named stream on temporary file"
             );
             ensure!(
-                stamp(&item.dst, c, &mut buf).await? == item.original,
+                stamp(&item.dst, c).await? == item.original,
                 "Destination changed: {}",
                 item.dst.display()
             );

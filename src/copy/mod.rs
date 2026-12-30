@@ -456,7 +456,7 @@ async fn copy_leaf(
                             item,
                             control,
                             on_chunk,
-                            Some(&target),
+                            Some(target),
                         )
                         .await;
                     }

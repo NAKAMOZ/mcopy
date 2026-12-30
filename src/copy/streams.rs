@@ -11,7 +11,8 @@ use windows_sys::Win32::{
         ERROR_HANDLE_EOF, ERROR_INVALID_PARAMETER, HANDLE, INVALID_HANDLE_VALUE,
     },
     Storage::FileSystem::{
-        FindClose, FindFirstStreamW, FindNextStreamW, FindStreamInfoStandard,
+        FileStreamInfo, FindClose, FindFirstStreamW, FindNextStreamW,
+        FindStreamInfoStandard, GetFileInformationByHandleEx,
         WIN32_FIND_STREAM_DATA,
     },
 };
@@ -36,6 +37,46 @@ pub(super) fn path(file: &Path, stream: &OsStr) -> PathBuf {
 pub(super) async fn names(file: &Path) -> io::Result<Vec<OsString>> {
     let file = file.to_owned();
     tokio::task::spawn_blocking(move || enumerate(&file)).await?
+}
+
+/// Fast path for the common case. Query the handle we just read instead of
+/// resolving and opening its path again. Only accept one exact unnamed entry.
+/// Larger replies and unsupported queries use full enumeration below.
+pub(super) fn names_for(
+    file: &std::fs::File,
+    path: &Path,
+) -> io::Result<Vec<OsString>> {
+    use std::os::windows::io::AsRawHandle;
+    // FILE_STREAM_INFO with a fixed inline UTF-16 name buffer.
+    #[repr(C, align(8))]
+    #[derive(Default)]
+    struct Entry {
+        next: u32,
+        name_bytes: u32,
+        size: i64,
+        allocation: i64,
+        name: [u16; 8],
+    }
+    let mut entry = Entry::default();
+    // SAFETY: the borrowed file lives through the call. Entry is an aligned,
+    // writable FILE_STREAM_INFO buffer and we pass its exact size in bytes.
+    let ok = unsafe {
+        GetFileInformationByHandleEx(
+            file.as_raw_handle(),
+            FileStreamInfo,
+            std::ptr::from_mut(&mut entry).cast(),
+            size_of::<Entry>() as u32,
+        )
+    };
+    let default = b"::$DATA".map(u16::from);
+    if ok != 0
+        && entry.next == 0
+        && entry.name_bytes as usize == size_of_val(&default)
+        && entry.name.starts_with(&default)
+    {
+        return Ok(Vec::new());
+    }
+    enumerate(path)
 }
 
 fn enumerate(file: &Path) -> io::Result<Vec<OsString>> {
