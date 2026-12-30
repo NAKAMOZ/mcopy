@@ -79,6 +79,9 @@ windows-sys = { version = "0.61", features = [
     "Win32_UI_WindowsAndMessaging",
 ] }
 
+[target.'cfg(windows)'.dev-dependencies]
+windows-sys = { version = "0.61", features = ["Win32_System_ProcessStatus"] }
+
 # Windows build dependencies
 [target.'cfg(windows)'.build-dependencies]
 embed-resource = "2.4"
