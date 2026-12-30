@@ -238,7 +238,11 @@ impl ClipboardStore {
             return ClipboardState::Empty;
         };
 
-        let Some(mut record) = PayloadRecord::parse(&raw) else {
+        // Shell launches may have different working directories. Never
+        // reinterpret a saved selection relative to the new process.
+        let Some(mut record) = PayloadRecord::parse(&raw).filter(|record| {
+            record.items.iter().all(|path| path.is_absolute())
+        }) else {
             log_warn!("clipboard payload was unreadable; discarding it");
             self.prune_if_unchanged(&raw, can_clear_under_lock, None);
             return ClipboardState::Empty;
@@ -364,24 +368,13 @@ impl ClipboardStore {
     /// every supported platform.
     fn write_atomic(&self, contents: &str) -> anyhow::Result<()> {
         let final_path = self.payload_path();
-        let staging_path = self
-            .dir
-            .join(format!("{PAYLOAD_FILE}.{}", std::process::id()));
-
-        let mut options = OpenOptions::new();
-        options.write(true).create(true).truncate(true);
-        #[cfg(unix)]
-        options.mode(0o600);
-
-        {
-            let mut file = options.open(&staging_path).map_err(|e| {
-                anyhow::anyhow!("could not write the clipboard payload: {e}")
-            })?;
-            file.write_all(contents.as_bytes())?;
-            // Durability before the rename, so a crash cannot leave the new
-            // name pointing at an empty file.
-            file.sync_all()?;
-        }
+        // Create a fresh private file exclusively, even across PID reuse.
+        let mut file = tempfile::Builder::new()
+            .prefix(PAYLOAD_FILE)
+            .tempfile_in(&self.dir)?;
+        file.write_all(contents.as_bytes())?;
+        file.as_file().sync_all()?;
+        let staging_path = file.into_temp_path().keep()?;
 
         let renamed = replace_file(&staging_path, &final_path);
 
@@ -756,7 +749,8 @@ impl PayloadRecord {
 
         Some(Self {
             items,
-            created: UNIX_EPOCH + Duration::from_secs(created_secs),
+            created: UNIX_EPOCH
+                .checked_add(Duration::from_secs(created_secs))?,
             session: SessionId(session),
         })
     }
@@ -987,6 +981,35 @@ mod tests {
 
         assert_eq!(fixture.store.load(), ClipboardState::Empty);
         assert!(!fixture.store.payload_path().exists());
+    }
+
+    #[test]
+    fn invalid_selection_is_rejected_before_any_filesystem_probe() {
+        let fixture = fixture();
+        for raw in [
+            r#"{"version":3,"session":1,"created":0,"items":["relative.txt"]}"#,
+            "mcopy-clipboard-v3\nsession=1\ncreated=18446744073709551615\nrelative.txt\n",
+        ] {
+            std::fs::write(fixture.store.payload_path(), raw).unwrap();
+            let result = fixture
+                .store
+                .load_with_probe(true, |_| panic!("unexpected probe"));
+            assert!(result.is_empty());
+            assert!(!fixture.store.payload_path().exists());
+        }
+    }
+
+    #[test]
+    fn saving_a_selection_leaves_preexisting_staging_names_alone() {
+        let fixture = fixture();
+        let old = fixture
+            .store
+            .dir
+            .join(format!("{PAYLOAD_FILE}.{}", std::process::id()));
+        std::fs::write(&old, "unrelated").unwrap();
+        let fresh = fixture.store.store(&[make_file(&fixture, "new")]).unwrap();
+        assert_eq!(std::fs::read(&old).unwrap(), b"unrelated");
+        assert_eq!(fixture.store.load(), fresh);
     }
 
     #[test]

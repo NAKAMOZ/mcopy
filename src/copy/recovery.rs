@@ -3,7 +3,9 @@
 use super::{
     ConflictPolicy, ConflictResolver, CopyController, CopyItemKind,
     ItemOutcome, ProgressCallback, ProgressPhase, ProgressUpdate,
-    directories::DirectoryPlan, space, verified::digest,
+    directories::DirectoryPlan,
+    space,
+    verified::{digest, identity, open_regular, open_stage},
 };
 use crate::clipboard::{ClipboardStore, PasteLock};
 use anyhow::{Context, Result, bail, ensure};
@@ -91,37 +93,6 @@ fn save(dir: &Path, name: &str, value: &impl Serialize) -> Result<()> {
     Ok(())
 }
 
-#[cfg(unix)]
-fn identity(file: &fs::File) -> io::Result<(u64, u64)> {
-    use std::os::unix::fs::MetadataExt;
-    let m = file.metadata()?;
-    if m.nlink() != 1 {
-        return Err(io::Error::other("Stage has other hard links"));
-    }
-    Ok((m.dev(), m.ino()))
-}
-#[cfg(windows)]
-fn identity(file: &fs::File) -> io::Result<(u64, u64)> {
-    use std::os::windows::io::AsRawHandle;
-    use windows_sys::Win32::Storage::FileSystem::{
-        BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle,
-    };
-    let mut info = BY_HANDLE_FILE_INFORMATION::default();
-    // SAFETY: handle is borrowed from a live file, info points to writable storage.
-    if unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut info) }
-        == 0
-    {
-        return Err(io::Error::last_os_error());
-    }
-    if info.nNumberOfLinks != 1 {
-        return Err(io::Error::other("Stage has other hard links"));
-    }
-    Ok((
-        info.dwVolumeSerialNumber.into(),
-        (u64::from(info.nFileIndexHigh) << 32) | u64::from(info.nFileIndexLow),
-    ))
-}
-
 async fn stamp(
     path: &Path,
     c: &CopyController,
@@ -135,6 +106,12 @@ async fn stamp(
     ensure!(
         meta.is_file(),
         "Expected regular file at {}",
+        path.display()
+    );
+    #[cfg(windows)]
+    ensure!(
+        super::streams::names(path).await?.is_empty(),
+        "Resumable copies cannot checkpoint named streams. Use a direct copy for {}",
         path.display()
     );
     let hash = digest(path, c, buf).await?.context("Copy cancelled")?;
@@ -168,10 +145,7 @@ impl Partial {
             self.path.symlink_metadata()?.is_file(),
             "Temporary file was replaced"
         );
-        let file = fs::OpenOptions::new()
-            .read(true)
-            .write(writable)
-            .open(&self.path)?;
+        let file = open_stage(&self.path, writable)?;
         ensure!(
             identity(&file)? == self.identity,
             "Temporary file identity changed"
@@ -313,11 +287,15 @@ impl Recovery {
         let mut buf = vec![0; super::COPY_BUFFER_SIZE];
         let mut names: std::collections::HashSet<_> =
             items.iter().map(|i| i.dst.clone()).collect();
+        let mut skipped = 0usize;
         for (mut item, outcome) in
             space::prepare(items, &dirs, policy, c, space::available)
         {
             match outcome {
-                Some(ItemOutcome::Skipped) => continue,
+                Some(ItemOutcome::Skipped) => {
+                    skipped += 1;
+                    continue;
+                },
                 Some(ItemOutcome::Failed(_, message)) => {
                     bail!("{}: {message}", item.dst.display())
                 },
@@ -331,7 +309,10 @@ impl Recovery {
             }
             if item.dst.symlink_metadata().is_ok() {
                 match policy {
-                    ConflictPolicy::Skip => continue,
+                    ConflictPolicy::Skip => {
+                        skipped += 1;
+                        continue;
+                    },
                     ConflictPolicy::Rename => {
                         let next =
                             super::walk::copy_candidates(&item.dst, false)
@@ -364,6 +345,12 @@ impl Recovery {
             });
         }
         ensure!(!c.is_cancelled(), "Copy cancelled");
+        if skipped > 0 {
+            space::notice(
+                c,
+                &format!("{skipped} skipped items were not verified."),
+            );
+        }
         let cursor = Cursor::default();
         self.checkpoint(&cursor)?;
         save(&self.dir, "plan.json", &plan)?;
@@ -470,7 +457,7 @@ impl Recovery {
             let stage = cursor.stage.as_ref().unwrap();
             let path = stage.path.clone();
             let mut out = tokio::fs::File::from_std(stage.open(item, true)?);
-            let mut input = tokio::fs::File::open(&item.src).await?;
+            let mut input = open_regular(&item.src).await?;
             let mut hash = Sha256::new();
             let mut prefix = (&mut out).take(offset);
             while prefix.limit() > 0 {
@@ -538,6 +525,11 @@ impl Recovery {
                 digest(&path, c, &mut buf).await? == Some(item.source.hash),
                 "Output verification failed"
             );
+            #[cfg(windows)]
+            ensure!(
+                super::streams::names(&path).await?.is_empty(),
+                "Unexpected named stream on temporary file"
+            );
             ensure!(
                 stamp(&item.dst, c, &mut buf).await? == item.original,
                 "Destination changed: {}",
@@ -578,6 +570,72 @@ mod tests {
     };
 
     const CHILD: &str = "MCOPY_RECOVERY_TEST_ROOT";
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn unsupported_streams_do_not_leave_a_pending_job_or_replace_data()
+    -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path();
+        let job = Recovery::at(root.join("private"))?;
+        let src = root.join("document");
+        let dst = root.join("dst");
+        fs::create_dir(&dst)?;
+        fs::write(&src, "new")?;
+        fs::write(root.join("document:note"), "important")?;
+        fs::write(dst.join("document"), "original")?;
+        let error = job
+            .start(
+                &src,
+                &dst,
+                ConflictPolicy::Overwrite,
+                &CopyController::new(),
+                None,
+            )
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("named streams"));
+        assert_eq!(fs::read(dst.join("document"))?, b"original");
+        assert!(!job.dir.join("plan.json").exists());
+        assert_eq!(fs::read_dir(dst)?.count(), 1);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn resumable_skip_reports_unverified_items_including_empty_files()
+    -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path();
+        let job = Recovery::at(root.join("private"))?;
+        let src = root.join("tree");
+        let dst = root.join("dst");
+        fs::create_dir(&src)?;
+        fs::create_dir_all(dst.join("tree"))?;
+        for name in ["empty", "full"] {
+            fs::write(
+                src.join(name),
+                if name == "empty" { "" } else { "new" },
+            )?;
+            fs::write(dst.join("tree").join(name), "original")?;
+        }
+        let notices = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let received = notices.clone();
+        let control = CopyController::new().with_space_notice(move |msg| {
+            received.lock().unwrap().push(msg.to_owned());
+        });
+        job.start(&src, &dst, ConflictPolicy::Skip, &control, None)
+            .await?;
+        assert!(
+            notices
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|m| m == "2 skipped items were not verified.")
+        );
+        assert_eq!(fs::read(dst.join("tree/empty"))?, b"original");
+        assert_eq!(fs::read(dst.join("tree/full"))?, b"original");
+        Ok(())
+    }
     #[tokio::test]
     async fn child_transfer() -> Result<()> {
         let Some(path) = std::env::var_os(CHILD) else {

@@ -23,7 +23,7 @@ pub struct Args {
     #[arg(long, value_enum, global = true)]
     pub on_conflict: Option<mcopy::ConflictPolicy>,
 
-    /// Compare SHA-256 checksums before publishing each file
+    /// Verify with SHA-256 (default for direct copies, skips the Paste choice)
     #[arg(long, global = true)]
     pub verify: bool,
 

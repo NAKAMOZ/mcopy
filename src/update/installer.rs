@@ -39,6 +39,77 @@ fn scratch_download_path(asset_name: &str) -> anyhow::Result<PathBuf> {
 }
 
 #[cfg(target_os = "windows")]
+pub(super) fn verified_installer(
+    downloaded: &Path,
+    expected: &str,
+) -> anyhow::Result<std::fs::File> {
+    use std::os::windows::{fs::OpenOptionsExt, process::CommandExt};
+    use windows_sys::Win32::{
+        Storage::FileSystem::FILE_SHARE_READ,
+        System::Threading::CREATE_NO_WINDOW,
+    };
+    // Deny writes and replacement until the installer process is launched.
+    let guard = std::fs::File::options()
+        .read(true)
+        .share_mode(FILE_SHARE_READ)
+        .open(downloaded)?;
+    anyhow::ensure!(
+        super::asset::digest_of(downloaded)? == expected,
+        "Installer changed after download"
+    );
+    let system = std::env::var_os("SystemRoot")
+        .ok_or_else(|| anyhow::anyhow!("Missing SystemRoot"))?;
+    let powershell =
+        Path::new(&system).join(r"System32\WindowsPowerShell\v1.0");
+    // Follow the same Authenticode publisher check as the release workflow.
+    // Paths are passed as data, including names with spaces or apostrophes.
+    let result = std::process::Command::new(powershell.join("powershell.exe"))
+        .creation_flags(CREATE_NO_WINDOW)
+        .env("PSModulePath", powershell.join("Modules"))
+        .env("MCOPY_RUNNING_EXE", std::env::current_exe()?)
+        .env("MCOPY_DOWNLOADED_EXE", downloaded)
+        .args(["-NoProfile", "-NonInteractive", "-Command", r#"
+            $ErrorActionPreference = 'Stop'
+            $app = Get-AuthenticodeSignature -LiteralPath $env:MCOPY_RUNNING_EXE
+            $setup = Get-AuthenticodeSignature -LiteralPath $env:MCOPY_DOWNLOADED_EXE
+            if ($app.Status -ne 'Valid' -or $setup.Status -ne 'Valid' -or
+                !$app.SignerCertificate -or !$setup.SignerCertificate -or
+                $app.SignerCertificate.Subject -cne $setup.SignerCertificate.Subject -or
+                $setup.SignerCertificate.Subject -eq $setup.SignerCertificate.Issuer) {
+                exit 1
+            }
+            exit 0
+        "#])
+        .output()?;
+    anyhow::ensure!(
+        result.status.success(),
+        "Could not verify a matching Windows publisher. Check the release manually."
+    );
+    Ok(guard)
+}
+
+#[cfg(all(test, target_os = "windows"))]
+#[test]
+fn a_changed_or_unsigned_installer_cannot_be_launched() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("test's installer.exe");
+    std::fs::write(&path, b"unsigned").unwrap();
+    let expected = super::asset::digest_of(&path).unwrap();
+    assert!(
+        verified_installer(&path, "wrong")
+            .unwrap_err()
+            .to_string()
+            .contains("changed")
+    );
+    assert!(
+        verified_installer(&path, &expected)
+            .unwrap_err()
+            .to_string()
+            .contains("publisher")
+    );
+}
+
+#[cfg(target_os = "windows")]
 mod imp {
     use super::*;
 

@@ -6,6 +6,8 @@ mod progress;
 pub mod recovery;
 mod retry;
 mod space;
+#[cfg(windows)]
+mod streams;
 mod verified;
 mod walk;
 mod workers;
@@ -30,10 +32,8 @@ use futures::{StreamExt, stream};
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use tokio::fs;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-/// Files at or above this size stream in chunks so Pause and Cancel respond
-/// mid-file and the UI receives live byte progress.
+/// Only tune worker counts across batches of small files.
 const CHUNKED_COPY_THRESHOLD: u64 = 4 * 1024 * 1024;
 const COPY_BUFFER_SIZE: usize = 256 * 1024;
 /// Emit byte progress at most once per MiB per file so `Notify` does not wake
@@ -410,6 +410,21 @@ async fn copy_leaf(
         };
         if let Some(meta) = existing.filter(|_| !rename) {
             let type_mismatch = meta.is_dir();
+            // Capture before asking. If the prompt stays open, a later edit
+            // must not be covered by the user's original Replace decision.
+            // Defer read errors so Skip and Keep Both remain possible.
+            let original_target = if !type_mismatch
+                && matches!(
+                    conflict.policy(),
+                    ConflictPolicy::Overwrite | ConflictPolicy::Ask
+                ) {
+                verified::Destination::capture(dst, control).await
+            } else {
+                Ok(None)
+            };
+            if control.is_cancelled() {
+                return Ok(ItemOutcome::Cancelled);
+            }
             let action = tokio::select! {
                 _ = control.cancelled() => return Ok(ItemOutcome::Cancelled),
                 decision = conflict.resolve_for(&item.src, dst, type_mismatch) => decision,
@@ -433,26 +448,33 @@ async fn copy_leaf(
                     {
                         return Ok(failure);
                     }
-                    if control.verify && matches!(item.kind, CopyItemKind::File)
-                    {
-                        return verified::copy(item, control, on_chunk, true)
-                            .await;
+                    let Some(target) = original_target? else {
+                        return Ok(verified::destination_changed());
+                    };
+                    if matches!(item.kind, CopyItemKind::File) {
+                        return verified::copy(
+                            item,
+                            control,
+                            on_chunk,
+                            Some(&target),
+                        )
+                        .await;
                     }
-                    // A failed or cancelled transfer must leave the old file
-                    // intact. Rename replaces a link without following it.
+                    // Replace the link entry, never the file it refers to.
                     let staging = tempfile::tempdir_in(
                         dst.parent().unwrap_or(Path::new(".")),
                     )?;
                     let path = staging.path().join("replacement");
-                    let outcome =
-                        write_new(item, &path, control, on_chunk).await?;
+                    copy_link(item, &path).await?;
+                    let unchanged = target.unchanged(dst, control).await?;
                     if control.is_cancelled() {
                         return Ok(ItemOutcome::Cancelled);
                     }
-                    if matches!(outcome, ItemOutcome::Copied(_)) {
-                        fs::rename(&path, dst).await?;
+                    if !unchanged {
+                        return Ok(verified::destination_changed());
                     }
-                    return Ok(outcome);
+                    fs::rename(&path, dst).await?;
+                    return Ok(ItemOutcome::Copied(0));
                 },
             }
         }
@@ -467,144 +489,36 @@ async fn copy_leaf(
         if control.is_cancelled() {
             return Ok(ItemOutcome::Cancelled);
         }
-        let result =
-            if control.verify && matches!(item.kind, CopyItemKind::File) {
-                verified::copy(item, control, on_chunk, false).await
-            } else {
-                write_new(item, &item.dst, control, on_chunk).await
-            };
+        let result = if matches!(item.kind, CopyItemKind::File) {
+            verified::copy(item, control, on_chunk, None).await
+        } else {
+            copy_link(item, &item.dst)
+                .await
+                .map(|_| ItemOutcome::Copied(0))
+        };
         match result {
-            Err(e) if e.kind() == ErrorKind::AlreadyExists => continue,
+            Err(e) if e.kind() == ErrorKind::AlreadyExists => {
+                // A new file appeared while the staged copy was in flight.
+                // Do not silently turn a create into an overwrite.
+                if !rename && conflict.policy() == ConflictPolicy::Overwrite {
+                    return Ok(verified::destination_changed());
+                }
+                continue;
+            },
             result => return result,
         }
     }
 }
 
-async fn write_new(
-    item: &CopyItem,
-    dst_path: &Path,
-    control: &CopyController,
-    on_chunk: &(dyn Fn(u64) + Sync),
-) -> std::io::Result<ItemOutcome> {
-    if let CopyItemKind::Symlink {
+async fn copy_link(item: &CopyItem, path: &Path) -> std::io::Result<()> {
+    let CopyItemKind::Symlink {
         target,
         target_is_dir,
     } = &item.kind
-    {
-        create_symlink(target, dst_path, *target_is_dir).await?;
-        return Ok(ItemOutcome::Copied(0));
-    }
-    if item.size < CHUNKED_COPY_THRESHOLD {
-        // One blocking task for a small file, including metadata and cleanup.
-        let src = item.src.clone();
-        let dst = dst_path.to_owned();
-        let workers = control.workers.clone();
-        return tokio::task::spawn_blocking(move || {
-            let mut input = std::fs::File::open(src)?;
-            let _input = workers.opened();
-            let mut output = std::fs::File::create_new(&dst)?;
-            let _output = workers.opened();
-            match std::io::copy(&mut input, &mut output) {
-                Ok(bytes) => {
-                    preserve_metadata(&output, input.metadata(), &dst);
-                    Ok(ItemOutcome::Copied(bytes))
-                },
-                Err(error) => {
-                    drop(output);
-                    let _ = std::fs::remove_file(dst);
-                    Ok(failed(error))
-                },
-            }
-        })
-        .await?;
-    }
-    let mut src = fs::File::open(&item.src).await?;
-    let _input = control.workers.opened();
-    let src_meta = src.metadata().await;
-    let dst = fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(dst_path)
-        .await?;
-    let _output = control.workers.opened();
-    Ok(
-        copy_file_chunked(&mut src, dst, src_meta, dst_path, control, on_chunk)
-            .await,
-    )
-}
-
-async fn copy_file_chunked(
-    src: &mut fs::File,
-    mut dst: fs::File,
-    src_meta: std::io::Result<std::fs::Metadata>,
-    dst_path: &Path,
-    control: &CopyController,
-    on_chunk: &(dyn Fn(u64) + Sync),
-) -> ItemOutcome {
-    let mut buf = vec![0u8; COPY_BUFFER_SIZE];
-    let mut pending_report: u64 = 0;
-
-    loop {
-        if control.is_cancelled() || !control.wait_until_resumed().await {
-            drop(dst);
-            let _ = fs::remove_file(dst_path).await;
-            return ItemOutcome::Cancelled;
-        }
-
-        let read = match src.read(&mut buf).await {
-            Ok(0) => break,
-            Ok(n) => n,
-            Err(e) => {
-                drop(dst);
-                let _ = fs::remove_file(dst_path).await;
-                return ItemOutcome::Failed(
-                    CopyErrorKind::classify(&e),
-                    e.to_string(),
-                );
-            },
-        };
-
-        let written = dst.write_all(&buf[..read]).await;
-        #[cfg(test)]
-        let written = if control.simulate_disk_full {
-            Err(std::io::ErrorKind::StorageFull.into())
-        } else {
-            written
-        };
-        if let Err(e) = written {
-            drop(dst);
-            let _ = fs::remove_file(dst_path).await;
-            return ItemOutcome::Failed(
-                CopyErrorKind::classify(&e),
-                e.to_string(),
-            );
-        }
-
-        pending_report += read as u64;
-        if pending_report >= CHUNK_REPORT_INTERVAL {
-            on_chunk(pending_report);
-            pending_report = 0;
-        }
-    }
-
-    if let Err(e) = dst.flush().await {
-        drop(dst);
-        let _ = fs::remove_file(dst_path).await;
-        return ItemOutcome::Failed(CopyErrorKind::classify(&e), e.to_string());
-    }
-
-    let output = dst.into_std().await;
-    let path = dst_path.to_owned();
-    if let Err(error) = tokio::task::spawn_blocking(move || {
-        preserve_metadata(&output, src_meta, &path);
-    })
-    .await
-    {
-        return failed(error.into());
-    }
-
-    // Return any leftover bytes not yet emitted via `on_chunk`.
-    ItemOutcome::Copied(pending_report)
+    else {
+        unreachable!("only file and link entries reach copy_leaf");
+    };
+    create_symlink(target, path, *target_is_dir).await
 }
 
 /// Keep the writable handle until both operations finish. Reopening the path

@@ -538,7 +538,6 @@ async fn run_legacy(args: Args) -> anyhow::Result<()> {
     let resolver = ConflictResolver::new(policy);
     let control = CopyController::new()
         .with_workers(args.concurrency)
-        .with_verification(args.verify)
         .with_space_notice(|message| errln!("{message}"));
     let mut src = args
         .src
@@ -598,7 +597,7 @@ async fn run_legacy(args: Args) -> anyhow::Result<()> {
         .await?;
         bar.finish_and_clear();
         summary.ensure_success()?;
-        outln!("{} copied, {} skipped", summary.copied, summary.skipped);
+        report_counts(&summary);
         return Ok(());
     }
 
@@ -609,7 +608,7 @@ async fn run_legacy(args: Args) -> anyhow::Result<()> {
     outln!("Concurrency: {}", concurrency);
 
     // Set up the legacy terminal progress bars.
-    if !args.no_progress {
+    let summary = if !args.no_progress {
         let multi = MultiProgress::new();
         let overall = multi.add(ProgressBar::new(files.len() as u64));
         overall.set_style(
@@ -664,18 +663,18 @@ async fn run_legacy(args: Args) -> anyhow::Result<()> {
             });
 
         // Copy files.
-        copy_files_with_options(
+        let summary = copy_files_with_options(
             files,
             concurrency,
             Some(callback),
             Some(control),
             resolver,
         )
-        .await?
-        .ensure_success()?;
+        .await?;
 
-        overall.finish_with_message("Copy completed!");
+        overall.finish_and_clear();
         current.finish_and_clear();
+        summary
     } else {
         // Copy without terminal progress bars.
         copy_files_with_options(
@@ -686,12 +685,20 @@ async fn run_legacy(args: Args) -> anyhow::Result<()> {
             resolver,
         )
         .await?
-        .ensure_success()?;
-    }
+    };
+    summary.ensure_success()?;
+    report_counts(&summary);
 
     let elapsed = start.elapsed();
     outln!("\nTotal time: {:.2?}", elapsed);
     Ok(())
+}
+
+fn report_counts(summary: &CopySummary) {
+    outln!("{} copied, {} skipped", summary.copied, summary.skipped);
+    if summary.skipped > 0 {
+        errln!("Skipped items were not verified.");
+    }
 }
 
 #[cfg(test)]

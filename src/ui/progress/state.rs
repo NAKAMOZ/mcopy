@@ -281,7 +281,7 @@ impl CopyProgress {
             shared.start = Some(tx);
         }
         self.inner.notify.notify_waiters();
-        rx.await.unwrap_or(false)
+        rx.await.unwrap_or(true)
     }
 
     pub fn space_notice(&self, message: String) {
@@ -522,7 +522,7 @@ impl CopyProgressSnapshot {
                 return self.space_notice.clone();
             }
             return (self.skipped_files > 0).then(|| {
-                format!("Skipped {} existing item(s)", self.skipped_files)
+                format!("{} skipped, not verified", self.skipped_files)
             });
         }
 
@@ -634,6 +634,10 @@ mod tests {
         progress.apply(skipped);
         let snapshot = progress.snapshot();
         assert_eq!(snapshot.total_bytes, 30);
+        assert_eq!(
+            snapshot.failure_summary().as_deref(),
+            Some("1 skipped, not verified")
+        );
         assert_eq!(snapshot.processed_files(), 1);
         assert_eq!(snapshot.completed_files, 0);
         assert_eq!(snapshot.copied_bytes, 0);

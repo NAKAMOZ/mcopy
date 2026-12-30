@@ -56,25 +56,58 @@ pub(super) fn release_client() -> reqwest::ClientBuilder {
     client().timeout(CHECK_TIMEOUT)
 }
 
+/// Release metadata and checksum lists are small. Enforce the limit even
+/// when a response is chunked or omits Content-Length.
+pub(super) async fn metadata(
+    mut response: reqwest::Response,
+) -> anyhow::Result<Vec<u8>> {
+    const LIMIT: usize = 2 * 1024 * 1024;
+    let mut body = Vec::new();
+    while let Some(chunk) = response.chunk().await? {
+        anyhow::ensure!(
+            chunk.len() <= LIMIT - body.len(),
+            "Update metadata too large"
+        );
+        body.extend_from_slice(&chunk);
+    }
+    Ok(body)
+}
+
+fn release(raw: RawRelease) -> anyhow::Result<Release> {
+    let tag = raw.tag_name;
+    let version =
+        semver::Version::parse(tag.strip_prefix('v').unwrap_or(&tag))?;
+    // A filename from release metadata also becomes a local cache path.
+    // Only take literal filenames from this repository and the selected tag.
+    let prefix =
+        format!("https://github.com/NAKAMOZ/mcopy/releases/download/{tag}/");
+    let assets = raw
+        .assets
+        .into_iter()
+        .filter(|asset| {
+            !asset.name.starts_with('.')
+                && !asset.name.is_empty()
+                && asset
+                    .name
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b".-_+".contains(&b))
+                && asset.url.strip_prefix(&prefix) == Some(asset.name.as_str())
+        })
+        .collect();
+    Ok(Release { version, assets })
+}
+
 /// Fetch and parse the latest release.
 pub async fn fetch_latest_release() -> anyhow::Result<Release> {
-    let raw: RawRelease = release_client()
+    let response = release_client()
+        .https_only(true)
         .build()?
         .get(API_URL)
         .header("Accept", "application/vnd.github+json")
         .send()
         .await?
-        .error_for_status()?
-        .json()
-        .await?;
-
-    // Tags are `vX.Y.Z`; semver itself does not accept the prefix.
-    let version = semver::Version::parse(raw.tag_name.trim_start_matches('v'))?;
-
-    Ok(Release {
-        version,
-        assets: raw.assets,
-    })
+        .error_for_status()?;
+    release(serde_json::from_slice(&metadata(response).await?)?)
 }
 
 #[cfg(test)]
@@ -113,5 +146,36 @@ mod tests {
         let version = semver::Version::parse("v0.4.0".trim_start_matches('v'))
             .expect("a tag must parse once the prefix is gone");
         assert_eq!(version, semver::Version::new(0, 4, 0));
+    }
+
+    #[test]
+    fn assets_must_belong_to_the_selected_release_and_be_plain_names() {
+        let base = "https://github.com/NAKAMOZ/mcopy/releases/download/v1.2.3";
+        let asset = |name: &str| Asset {
+            name: name.into(),
+            url: format!("{base}/{name}"),
+        };
+        let mut wrong_tag = asset("wrong-tag.pkg");
+        wrong_tag.url = wrong_tag.url.replace("v1.2.3", "v1.0.0");
+        let mut other_host = asset("other-host.pkg");
+        other_host.url =
+            other_host.url.replace("github.com", "example.invalid");
+        let parsed = release(RawRelease {
+            tag_name: "v1.2.3".into(),
+            assets: vec![
+                asset("SHA256SUMS"),
+                asset("mcopy-1.2.3.pkg"),
+                asset("mcopy-../dir.pkg"),
+                asset(r"mcopy-..\dir.pkg"),
+                asset("mcopy-file:extra.pkg"),
+                asset("mcopy-%2F.pkg"),
+                other_host,
+                wrong_tag,
+            ],
+        })
+        .unwrap();
+        let names: Vec<_> =
+            parsed.assets.iter().map(|a| a.name.as_str()).collect();
+        assert_eq!(names, ["SHA256SUMS", "mcopy-1.2.3.pkg"]);
     }
 }

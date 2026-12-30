@@ -22,6 +22,7 @@ pub enum CopyErrorKind {
     /// Anything not worth calling out individually.
     Other,
     SourceChanged,
+    DestinationChanged,
     VerificationFailed,
     /// The source disappeared between planning and copying.
     NotFound,
@@ -75,6 +76,7 @@ impl CopyErrorKind {
     pub fn describe(self) -> &'static str {
         match self {
             Self::SourceChanged => "source changed during copy",
+            Self::DestinationChanged => "destination changed during copy",
             Self::VerificationFailed => "destination checksum mismatch",
             Self::PermissionDenied => "permission denied",
             Self::NotFound => "source no longer exists",
@@ -95,6 +97,9 @@ impl CopyErrorKind {
             Self::SourceChanged => {
                 Some("Wait for the file to stop changing and retry.")
             },
+            Self::DestinationChanged => Some(
+                "Review the destination before retrying or choose Keep Both.",
+            ),
             Self::VerificationFailed => {
                 Some("Check the destination drive and retry.")
             },
@@ -213,6 +218,9 @@ mod tests {
     fn every_kind_has_a_description() {
         for kind in [
             CopyErrorKind::Other,
+            CopyErrorKind::SourceChanged,
+            CopyErrorKind::DestinationChanged,
+            CopyErrorKind::VerificationFailed,
             CopyErrorKind::NotFound,
             CopyErrorKind::Unavailable,
             CopyErrorKind::ReadOnly,

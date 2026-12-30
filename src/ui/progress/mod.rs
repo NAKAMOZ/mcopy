@@ -197,7 +197,7 @@ impl Render for ProgressWindow {
         let primary_button = action_button(
             "pause-copy",
             if ready {
-                "Copy"
+                "Copy + verify"
             } else if retry {
                 "Retry failed"
             } else {
@@ -208,7 +208,7 @@ impl Render for ProgressWindow {
             &palette,
             move |_, window, _| {
                 if ready {
-                    pause_progress.start(false);
+                    pause_progress.start(true);
                 } else if retry {
                     pause_progress.request_retry();
                 } else if pause_controller.is_paused() {
@@ -250,12 +250,12 @@ impl Render for ProgressWindow {
             let progress = self.progress.clone();
             Some(
                 action_button(
-                    "verify-copy",
-                    "Copy + verify",
+                    "source-check-only",
+                    "Copy",
                     ButtonTone::Outline,
                     false,
                     &palette,
-                    move |_, _, _| progress.start(true),
+                    move |_, _, _| progress.start(false),
                 )
                 .into_any_element(),
             )
@@ -281,7 +281,10 @@ impl Render for ProgressWindow {
         };
 
         let failure = if ready {
-            Some("Copy + verify checks each file before replacing the destination.".to_string())
+            Some(
+                "Both check the source. Copy + verify also checks the output."
+                    .to_string(),
+            )
         } else {
             snapshot.failure_summary()
         };

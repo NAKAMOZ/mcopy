@@ -7,9 +7,8 @@
 //!   item by the file manager and must not wait on the network.
 //! - **It is quiet.** At most one request a day (see [`cache`]), and nothing is
 //!   shown unless there is genuinely a newer version.
-//! - **It verifies before it executes.** The installers are unsigned, so the
-//!   download is checked against the release's `SHA256SUMS` before anything is
-//!   run or overwritten.
+//! - **It verifies before it executes.** Check the download against the
+//!   release's `SHA256SUMS` and require a matching Windows publisher.
 
 mod asset;
 mod cache;
@@ -82,10 +81,8 @@ pub async fn check_for_update() -> Option<UpdateInfo> {
         .cloned();
 
     if style == UpdateStyle::Automatic {
-        // Refusing to offer an update we cannot verify is deliberate: these
-        // installers are unsigned, and the prompt's whole promise is that
-        // pressing the button is safe. A release predating SHA256SUMS, or one
-        // missing this platform's artifact, is left to the manual path.
+        // A release without both the installer and its checksums can only
+        // be offered through the manual path.
         if picked.is_none() || checksums.is_none() {
             log_warn!(
                 "release {} has no verifiable artifact for this platform",
@@ -127,9 +124,16 @@ pub async fn download_and_install(
         anyhow::anyhow!("this release publishes no checksums")
     })?;
 
-    let client = github::download_client(github::READ_TIMEOUT).build()?;
+    let client = github::download_client(github::READ_TIMEOUT)
+        .https_only(true)
+        .build()?;
     let destination = Updater::download_path(&asset.name)?;
-    download_verified(&client, asset, checksums, &destination).await?;
+    let expected =
+        download_verified(&client, asset, checksums, &destination).await?;
+    #[cfg(target_os = "windows")]
+    let _guard = installer::verified_installer(&destination, &expected)?;
+    #[cfg(not(target_os = "windows"))]
+    let _ = expected;
     Updater::install(&destination)?;
 
     Ok(Outcome {
@@ -151,7 +155,7 @@ async fn download_verified(
     asset: &github::Asset,
     checksums: &github::Asset,
     destination: &std::path::Path,
-) -> anyhow::Result<()> {
+) -> anyhow::Result<String> {
     use futures::StreamExt;
     use std::io::Write;
 
@@ -166,9 +170,9 @@ async fn download_verified(
         file.write_all(&chunk?)?;
     }
     file.flush()?;
-    verify(client, checksums, &asset.name, file.path()).await?;
+    let expected = verify(client, checksums, &asset.name, file.path()).await?;
     file.persist(destination)?;
-    Ok(())
+    Ok(expected)
 }
 
 /// Confirm the download matches the digest the release published.
@@ -177,14 +181,13 @@ async fn verify(
     checksums: &github::Asset,
     asset_name: &str,
     downloaded: &std::path::Path,
-) -> anyhow::Result<()> {
-    let manifest = client
+) -> anyhow::Result<String> {
+    let response = client
         .get(&checksums.url)
         .send()
         .await?
-        .error_for_status()?
-        .text()
-        .await?;
+        .error_for_status()?;
+    let manifest = String::from_utf8(github::metadata(response).await?)?;
 
     let expected =
         asset::expected_digest(&manifest, asset_name).ok_or_else(|| {
@@ -199,7 +202,7 @@ async fn verify(
     }
 
     log_info!("verified {asset_name} against {}", checksums.name);
-    Ok(())
+    Ok(expected)
 }
 
 /// Exposed for the prompt window, which shows the file it is about to fetch.
@@ -294,6 +297,22 @@ mod tests {
     async fn a_stalled_download_times_out_and_removes_partial_data() {
         let package = package("a", Duration::from_secs(10), "b").await;
         assert_timeout_cleans_up(package, manifest("").await).await;
+    }
+
+    #[tokio::test]
+    async fn oversized_metadata_is_rejected() {
+        let url =
+            serve(&"a".repeat(2 * 1024 * 1024 + 1), Duration::ZERO, "").await;
+        let response = github::release_client()
+            .no_proxy()
+            .build()
+            .unwrap()
+            .get(url)
+            .send()
+            .await
+            .unwrap();
+        let error = github::metadata(response).await.unwrap_err();
+        assert!(error.to_string().contains("too large"));
     }
 
     #[tokio::test]

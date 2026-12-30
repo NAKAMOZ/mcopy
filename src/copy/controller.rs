@@ -28,7 +28,7 @@ impl Default for CopyController {
             #[cfg(test)]
             simulate_disk_full: false,
             space_notice: None,
-            verify: false,
+            verify: true,
             paused: Arc::default(),
             cancelled: Arc::default(),
             notify: Arc::default(),
@@ -48,6 +48,8 @@ impl CopyController {
         Self::default()
     }
 
+    /// Control the additional SHA-256 reread of staged output. Source
+    /// consistency checks and staged publication always apply.
     pub fn with_verification(mut self, verify: bool) -> Self {
         self.verify = verify;
         self

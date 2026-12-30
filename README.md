@@ -131,12 +131,22 @@ progress window opens showing the current file, an overall counter, and Pause an
 Cancel controls. It appears in the taskbar, Dock or window switcher, so you can
 minimize it and come back to it during a long copy.
 
-After scanning, choose **Copy** or **Copy + verify**. The latter checks every
-regular file with SHA-256. The bytes read during transfer must match both
-the source reread and the temporary output before publication. Source changes
-and damaged output are reported separately. Links are copied as links.
-Use `mcopy photos backup --verify` or `mcopy paste backup --verify` to select
-verification from the command line and skip the initial choice.
+Direct copies, including `--stream`, use **Copy + verify** by default.
+For Paste, choose **Copy + verify** or use `mcopy paste backup --verify`
+to skip the prompt. mcopy writes each regular file to a temporary sibling,
+then compares the SHA-256 of the transferred bytes with fresh reads of the
+source and output. The secondary **Copy** option skips the additional read
+of the main output data. Links are copied as links.
+
+Before replacing a file, mcopy checks the existing destination again. An
+unexpected change stops that item. These checks add disk reads and require
+room for the temporary file. A forced exit can leave a temporary sibling.
+The clipboard stores paths. Edits before the first read can become part of
+the copy, and another process can still write after the last check.
+
+On Windows, regular copies also copy and verify named NTFS data streams.
+If a stream cannot be written, the item fails. Use a regular copy for these
+files because `--resumable` rejects named streams.
 
 ### Recovering an interrupted direct copy
 
@@ -225,16 +235,16 @@ mcopy is usable from a terminal as well as from the file manager.
 The Store build omits manual shell commands. On standalone builds, `install`
 and `uninstall` remain aliases for `shell-install` and `shell-uninstall`.
 
-Use `-j/--concurrency <n>` to set the worker limit and `--verify` to
-enable SHA-256 checks for Paste and direct copies. Use `--no-progress`
-to suppress terminal progress bars.
+Use `-j/--concurrency <n>` to set the worker limit and `--no-progress`
+to suppress terminal progress bars. Direct copies still accept `--verify`.
 
 Use `--on-conflict overwrite`, `--on-conflict skip` or `--on-conflict rename`
 on either copy path. The graphical paste defaults to `ask`. Direct terminal
 copies keep the previous overwrite default.
 
 A successful copy exits with code `0`, including items intentionally skipped
-by the conflict policy. A refusal, cancellation or failed item returns a
+by the conflict policy. Skipped items are reported as unverified, even
+with `--verify`. A refusal, cancellation or failed item returns a
 nonzero code, including with `--no-progress`. Normal copies continue with other readable items. Resumable copies stop at the first error.
 A completed data transfer preserves file modification times and permissions
 where the destination supports them. Metadata warnings go to the log and do
@@ -314,9 +324,12 @@ in the Store. The Store build excludes the GitHub updater.
 once a day on a bare launch. Copy and paste skip this check. The check has a
 six-second deadline. Downloads allow ten seconds to connect and thirty seconds
 between reads, so a transfer can continue as long as data keeps arriving.
-If you accept an update, mcopy verifies the download against the release's
-`SHA256SUMS` before running an installer or replacing an AppImage. Tarball
-installs link to the release page.
+The updater accepts HTTPS links for assets from the selected GitHub release.
+It limits the release metadata and checksum list to 2 MiB each and checks
+the download against `SHA256SUMS` before installation. Standalone Windows
+builds also require valid Authenticode signatures with matching publisher
+names on mcopy and the installer. Unsigned builds require a manual update.
+Tarball installs link to the release page.
 
 ## Permissions
 
