@@ -26,12 +26,18 @@ pub(super) struct DirectoryPlan {
 
 impl DirectoryPlan {
     pub(super) async fn prepare(
+        mut self,
         items: &[CopyItem],
         concurrency: usize,
         control: &CopyController,
         resolver: &ConflictResolver,
     ) -> Self {
-        let mut plan = Self::default();
+        self.completed = 0;
+        // A depth-first batch can only inherit conflicts from its first path.
+        if let Some(first) = items.first() {
+            self.branches.retain(|dst, _| first.dst.starts_with(dst));
+        }
+        let mut plan = self;
         let mut levels = BTreeMap::new();
         let mut directories = HashMap::new();
         for (i, item) in items.iter().enumerate() {
@@ -218,7 +224,12 @@ async fn prepare_one(
                 if control.is_cancelled() {
                     return Ok(Some(Branch::Cancelled));
                 }
-                if items.iter().any(|item| item.dst == candidate) {
+                if items.iter().any(|item| item.dst == candidate)
+                    || src
+                        .with_file_name(candidate.file_name().unwrap())
+                        .symlink_metadata()
+                        .is_ok()
+                {
                     continue;
                 }
                 match fs::create_dir(&candidate).await {

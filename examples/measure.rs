@@ -28,6 +28,8 @@ struct Args {
     shape: Shape,
     #[arg(short = 'j')]
     jobs: Option<usize>,
+    #[arg(long)]
+    stream: bool,
     #[arg(long, default_value_t = 3)]
     repeat: usize,
     #[arg(long, hide = true)]
@@ -132,14 +134,22 @@ async fn main() -> Result<()> {
             }
         });
         let start = Instant::now();
-        let items = collect_files_with_control(&src, &dst, &control).await?;
-        let summary = copy_files_with_progress(
-            items,
-            jobs,
-            Some(callback),
-            Some(control),
-        )
-        .await?;
+        let summary = if args.stream {
+            mcopy::copy::copy_streaming(
+                &src,
+                &dst,
+                jobs,
+                Some(callback),
+                control,
+                Default::default(),
+            )
+            .await?
+        } else {
+            let items =
+                collect_files_with_control(&src, &dst, &control).await?;
+            copy_files_with_progress(items, jobs, Some(callback), Some(control))
+                .await?
+        };
         let end = Instant::now();
         let stamp = *first
             .get()

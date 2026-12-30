@@ -530,12 +530,42 @@ async fn run_legacy(args: Args) -> anyhow::Result<()> {
 
     validate_destination(&dst, std::slice::from_ref(&src))?;
 
+    let concurrency = calculate_concurrency(args.concurrency);
+    if args.stream {
+        outln!(
+            "Scanning while copying. Total unknown. Free space checked per batch."
+        );
+        let bar = ProgressBar::new_spinner();
+        let progress = bar.clone();
+        let callback: Option<mcopy::ProgressCallback> = (!args.no_progress)
+            .then(|| {
+                Box::new(move |u: ProgressUpdate| {
+                    progress.set_message(format!(
+                        "{} items processed · scanning · {}",
+                        u.processed_files, u.file_name
+                    ));
+                    progress.tick();
+                }) as mcopy::ProgressCallback
+            });
+        let summary = mcopy::copy::copy_streaming(
+            &src,
+            &dst,
+            concurrency,
+            callback,
+            control,
+            resolver,
+        )
+        .await?;
+        bar.finish_and_clear();
+        summary.ensure_success()?;
+        outln!("{} copied, {} skipped", summary.copied, summary.skipped);
+        return Ok(());
+    }
+
     // Collect files, directories, and symlinks.
     let files = collect_files(&src, &dst).await?;
     outln!("Total items: {}", files.len());
 
-    // Resolve concurrency.
-    let concurrency = calculate_concurrency(args.concurrency);
     outln!("Concurrency: {}", concurrency);
 
     // Set up the legacy terminal progress bars.

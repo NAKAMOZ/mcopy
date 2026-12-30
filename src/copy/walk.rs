@@ -123,6 +123,20 @@ pub async fn collect_files_with_control(
     if control.is_cancelled() {
         return Ok(Vec::new());
     }
+    let Some(dst_path) =
+        root_destination(src_root, dst_root, &metadata, control)
+    else {
+        return Ok(Vec::new());
+    };
+    collect_at(src_root, dst_path, metadata, control).await
+}
+
+fn root_destination(
+    src_root: &Path,
+    dst_root: &Path,
+    metadata: &std::fs::Metadata,
+    control: &CopyController,
+) -> Option<PathBuf> {
     let mut dst_path = match src_root.file_name() {
         Some(src_name) => dst_root.join(src_name),
         None => dst_root.to_path_buf(),
@@ -131,16 +145,13 @@ pub async fn collect_files_with_control(
     // Pasting an item into its own parent directory would otherwise map `dst`
     // right back onto `src` and truncate or overwrite the source in place.
     if is_same_existing_path(src_root, &dst_path) {
-        let Some(free) = copy_candidates(&dst_path, metadata.is_dir())
+        let free = copy_candidates(&dst_path, metadata.is_dir())
             .take_while(|_| !control.is_cancelled())
-            .find(|candidate| candidate.symlink_metadata().is_err())
-        else {
-            return Ok(Vec::new());
-        };
+            .find(|candidate| candidate.symlink_metadata().is_err())?;
         dst_path = free;
     }
 
-    collect_at(src_root, dst_path, metadata, control).await
+    Some(dst_path)
 }
 
 pub(super) async fn collect_at(
@@ -332,58 +343,11 @@ async fn read_dir_contents(
         if control.is_cancelled() {
             break;
         }
-        let entry_path = entry.path();
-        let file_type = match entry.file_type().await {
-            Ok(ft) => ft,
-            Err(error) => {
-                items.push(CopyItem::unreadable(
-                    entry_path,
-                    dst.join(entry.file_name()),
-                    CopyErrorKind::classify(&error),
-                    error.to_string(),
-                ));
-                continue;
-            },
-        };
-
-        if control.is_cancelled() {
-            break;
-        }
-        let Some(name) = entry_path.file_name() else {
-            continue;
-        };
-        let dst_entry = dst.join(name);
-
-        if file_type.is_dir() {
-            items.push(CopyItem::directory(
-                entry_path.clone(),
-                dst_entry.clone(),
-            ));
-            subdirs.push((entry_path, dst_entry));
-        } else if file_type.is_file() {
-            let size = entry.metadata().await.map(|m| m.len()).unwrap_or(0);
-            items.push(CopyItem::file(entry_path, dst_entry, size));
-        } else if file_type.is_symlink() {
-            let target = match fs::read_link(&entry_path).await {
-                Ok(target) => target,
-                Err(error) => {
-                    items.push(CopyItem::unreadable(
-                        entry_path,
-                        dst_entry,
-                        CopyErrorKind::classify(&error),
-                        error.to_string(),
-                    ));
-                    continue;
-                },
-            };
-            let target_is_dir = directory_link(file_type);
-
-            items.push(CopyItem::symlink(
-                entry_path,
-                dst_entry,
-                target,
-                target_is_dir,
-            ));
+        if let Some(item) = child(entry, &dst).await {
+            if item.kind == CopyItemKind::Directory {
+                subdirs.push((item.src.clone(), item.dst.clone()));
+            }
+            items.push(item);
         }
     }
 
@@ -410,6 +374,123 @@ pub async fn precreate_directories(items: &[CopyItem]) -> anyhow::Result<()> {
     }
 
     Ok(())
+}
+
+fn unreadable(src: PathBuf, dst: PathBuf, error: std::io::Error) -> CopyItem {
+    CopyItem::unreadable(
+        src,
+        dst,
+        CopyErrorKind::classify(&error),
+        error.to_string(),
+    )
+}
+
+async fn child(entry: fs::DirEntry, parent: &Path) -> Option<CopyItem> {
+    let src = entry.path();
+    let dst = parent.join(entry.file_name());
+    let ty = match entry.file_type().await {
+        Ok(ty) => ty,
+        Err(e) => return Some(unreadable(src, dst, e)),
+    };
+    if ty.is_dir() {
+        Some(CopyItem::directory(src, dst))
+    } else if ty.is_file() {
+        Some(match entry.metadata().await {
+            Ok(meta) => CopyItem::file(src, dst, meta.len()),
+            Err(e) => unreadable(src, dst, e),
+        })
+    } else if ty.is_symlink() {
+        Some(match fs::read_link(&src).await {
+            Ok(target) => {
+                CopyItem::symlink(src, dst, target, directory_link(ty))
+            },
+            Err(e) => unreadable(src, dst, e),
+        })
+    } else {
+        None
+    }
+}
+
+// A pull-based queue applies backpressure without a background task. Each
+// active ancestor retains one cursor. Siblings never accumulate in memory.
+struct Frame {
+    src: PathBuf,
+    dst: PathBuf,
+    entries: Option<fs::ReadDir>,
+}
+
+pub(super) struct Scanner {
+    stack: Vec<Frame>,
+    first: Option<CopyItem>,
+}
+
+impl Scanner {
+    pub(super) async fn new(
+        src: &Path,
+        target: &Path,
+        control: &CopyController,
+    ) -> anyhow::Result<Self> {
+        let meta = fs::symlink_metadata(src).await?;
+        let first =
+            if let Some(dst) = root_destination(src, target, &meta, control) {
+                if meta.is_dir() {
+                    Some(CopyItem::directory(src.to_owned(), dst))
+                } else {
+                    collect_at(src, dst, meta, control).await?.pop()
+                }
+            } else {
+                None
+            };
+        Ok(Self {
+            stack: Vec::new(),
+            first,
+        })
+    }
+
+    pub(super) async fn next(
+        &mut self,
+        control: &CopyController,
+    ) -> Option<CopyItem> {
+        while control.wait_until_resumed().await {
+            let item = if let Some(root) = self.first.take() {
+                root
+            } else {
+                let frame = self.stack.last_mut()?;
+                if frame.entries.is_none() {
+                    match fs::read_dir(&frame.src).await {
+                        Ok(dir) => frame.entries = Some(dir),
+                        Err(e) => {
+                            let f = self.stack.pop().unwrap();
+                            return Some(unreadable(f.src, f.dst, e));
+                        },
+                    }
+                }
+                match frame.entries.as_mut().unwrap().next_entry().await {
+                    Ok(Some(entry)) => match child(entry, &frame.dst).await {
+                        Some(i) => i,
+                        None => continue,
+                    },
+                    Ok(None) => {
+                        self.stack.pop();
+                        continue;
+                    },
+                    Err(e) => {
+                        let f = self.stack.pop().unwrap();
+                        return Some(unreadable(f.src, f.dst, e));
+                    },
+                }
+            };
+            if item.kind == CopyItemKind::Directory {
+                self.stack.push(Frame {
+                    src: item.src.clone(),
+                    dst: item.dst.clone(),
+                    entries: None,
+                });
+            }
+            return Some(item);
+        }
+        None
+    }
 }
 
 #[cfg(test)]

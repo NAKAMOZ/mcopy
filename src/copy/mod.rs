@@ -25,10 +25,7 @@ use crate::log_warn;
 
 use futures::{StreamExt, stream};
 use std::path::Path;
-use std::sync::{
-    Arc,
-    atomic::{AtomicUsize, Ordering},
-};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use tokio::fs;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
@@ -115,141 +112,226 @@ pub async fn copy_files_with_progress(
 
 /// Copy filesystem items with explicit conflict resolution.
 pub async fn copy_files_with_options(
-    mut items: Vec<CopyItem>,
+    items: Vec<CopyItem>,
     concurrency: usize,
     callback: Option<ProgressCallback>,
     control: Option<CopyController>,
     conflict: ConflictResolver,
 ) -> anyhow::Result<CopySummary> {
+    let mut batch = Batch::default();
+    batch
+        .run(
+            items,
+            concurrency,
+            callback.as_ref(),
+            &control.unwrap_or_default(),
+            &conflict,
+        )
+        .await
+}
+
+/// Copy one validated source with at most 128 queued entries. The caller
+/// must reject destinations inside the source before beginning the walk.
+pub async fn copy_streaming(
+    src: &Path,
+    target: &Path,
+    concurrency: usize,
+    callback: Option<ProgressCallback>,
+    control: CopyController,
+    conflict: ConflictResolver,
+) -> anyhow::Result<CopySummary> {
+    const WINDOW: usize = 128;
+    if crate::clipboard::try_target_is_inside_sources(
+        target,
+        &[src.to_owned()],
+    )? {
+        anyhow::bail!("The destination overlaps a selected source.");
+    }
     let mut summary = CopySummary::default();
-    let items_processed = Arc::new(AtomicUsize::new(0));
-    let control = control.unwrap_or_default();
-
-    if control.is_cancelled() {
-        return Ok(CopySummary::cancelled(items.len()));
+    if !control.wait_until_resumed().await {
+        return Ok(CopySummary::cancelled(1));
     }
-    let plan = directories::DirectoryPlan::prepare(
-        &items,
-        concurrency,
-        &control,
-        &conflict,
-    )
-    .await;
-    if control.is_cancelled() {
-        return Ok(plan.cancelled_summary(&mut items));
+    let mut scanner = walk::Scanner::new(src, target, &control).await?;
+    let mut batch = Batch::default();
+    loop {
+        let mut items = Vec::with_capacity(WINDOW);
+        while items.len() < WINDOW {
+            let Some(item) = scanner.next(&control).await else {
+                break;
+            };
+            items.push(item);
+        }
+        if control.is_cancelled() {
+            summary.was_cancelled = true;
+            summary.cancelled += items.len();
+            break;
+        }
+        if items.is_empty() {
+            break;
+        }
+        let result = batch
+            .run(items, concurrency, callback.as_ref(), &control, &conflict)
+            .await?;
+        summary.copied += result.copied;
+        summary.skipped += result.skipped;
+        summary.failed += result.failed;
+        summary.failures.extend(result.failures);
+        summary.cancelled += result.cancelled;
+        summary.was_cancelled = result.was_cancelled;
+        if summary.was_cancelled {
+            break;
+        }
     }
-    let planning = control.clone();
-    let policy = conflict.policy();
-    let work = tokio::task::spawn_blocking(move || {
-        space::prepare(items, &plan, policy, &planning, space::available)
-    })
-    .await?;
-    stream::iter(work.into_iter().map(|(mut item, blocked)| {
-        let callback = callback.as_ref().map(|cb| cb as &ProgressCallback);
-        let items_processed = items_processed.clone();
-        let control = control.clone();
-        let conflict = conflict.clone();
+    Ok(summary)
+}
 
-        async move {
-            // Preparation already settled every directory and any blocked
-            // descendants. A later cancel only stops work still pending.
-            let pending = blocked.is_none()
-                && !matches!(item.kind, CopyItemKind::Directory);
-            if matches!(blocked, Some(ItemOutcome::Cancelled))
-                || (pending && !control.wait_until_resumed().await)
-            {
-                return None;
-            }
+#[derive(Default)]
+struct Batch {
+    plan: directories::DirectoryPlan,
+    processed: AtomicUsize,
+}
+impl Batch {
+    async fn run(
+        &mut self,
+        mut items: Vec<CopyItem>,
+        concurrency: usize,
+        callback: Option<&ProgressCallback>,
+        control: &CopyController,
+        conflict: &ConflictResolver,
+    ) -> anyhow::Result<CopySummary> {
+        let mut summary = CopySummary::default();
+        let items_processed = &self.processed;
 
-            // Capture the file name early so failures can still update the UI.
-            let file_name = item
-                .src
-                .file_name()
-                .and_then(|n| n.to_str())
-                .unwrap_or("unknown")
-                .to_string();
+        if control.is_cancelled() {
+            return Ok(CopySummary::cancelled(items.len()));
+        }
+        let plan = std::mem::take(&mut self.plan)
+            .prepare(&items, concurrency, control, conflict)
+            .await;
+        if control.is_cancelled() {
+            return Ok(plan.cancelled_summary(&mut items));
+        }
+        let planning = control.clone();
+        let policy = conflict.policy();
+        let (plan, work) = tokio::task::spawn_blocking(move || {
+            let work = space::prepare(
+                items,
+                &plan,
+                policy,
+                &planning,
+                space::available,
+            );
+            (plan, work)
+        })
+        .await?;
+        self.plan = plan;
+        stream::iter(work.into_iter().map(|(mut item, blocked)| {
+            let control = control.clone();
+            let conflict = conflict.clone();
 
-            if let Some(cb) = callback {
-                cb(ProgressUpdate {
-                    phase: ProgressPhase::Started,
-                    processed_files: items_processed.load(Ordering::Relaxed),
-                    file_name: file_name.clone(),
-                    file_bytes: 0,
-                    error: None,
-                });
-            }
+            async move {
+                // Preparation already settled every directory and any blocked
+                // descendants. A later cancel only stops work still pending.
+                let pending = blocked.is_none()
+                    && !matches!(item.kind, CopyItemKind::Directory);
+                if matches!(blocked, Some(ItemOutcome::Cancelled))
+                    || (pending && !control.wait_until_resumed().await)
+                {
+                    return None;
+                }
 
-            let on_chunk = |delta: u64| {
+                // Capture the file name early so failures can still update the UI.
+                let file_name = item
+                    .src
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or("unknown")
+                    .to_string();
+
                 if let Some(cb) = callback {
                     cb(ProgressUpdate {
-                        phase: ProgressPhase::Chunk,
+                        phase: ProgressPhase::Started,
                         processed_files: items_processed
                             .load(Ordering::Relaxed),
                         file_name: file_name.clone(),
-                        file_bytes: delta,
+                        file_bytes: 0,
                         error: None,
                     });
                 }
-            };
 
-            let outcome = match blocked {
-                Some(outcome) => outcome,
-                None => {
-                    copy_item(&mut item, &control, &conflict, &on_chunk).await
-                },
-            };
-            let mut failure = None;
-            let (phase, file_bytes, error) = match outcome {
-                ItemOutcome::Copied(bytes) => {
-                    (ProgressPhase::Finished, bytes, None)
-                },
-                ItemOutcome::Skipped => {
-                    (ProgressPhase::Skipped, item.size, None)
-                },
-                ItemOutcome::Cancelled => return None,
-                ItemOutcome::Failed(kind, message) => {
-                    log_warn!(
-                        "copy failed ({kind:?}): {} -> {} | {message}",
-                        item.src.display(),
-                        item.dst.display(),
-                    );
+                let on_chunk = |delta: u64| {
+                    if let Some(cb) = callback {
+                        cb(ProgressUpdate {
+                            phase: ProgressPhase::Chunk,
+                            processed_files: items_processed
+                                .load(Ordering::Relaxed),
+                            file_name: file_name.clone(),
+                            file_bytes: delta,
+                            error: None,
+                        });
+                    }
+                };
 
-                    failure = Some(CopyFailure::new(item, kind, message));
-                    (ProgressPhase::Failed, 0, Some(kind))
-                },
-            };
-            let processed_files =
-                items_processed.fetch_add(1, Ordering::Relaxed) + 1;
-            if let Some(cb) = callback {
-                cb(ProgressUpdate {
-                    phase,
-                    processed_files,
-                    file_name,
-                    file_bytes,
-                    error,
-                });
+                let outcome = match blocked {
+                    Some(outcome) => outcome,
+                    None => {
+                        copy_item(&mut item, &control, &conflict, &on_chunk)
+                            .await
+                    },
+                };
+                let mut failure = None;
+                let (phase, file_bytes, error) = match outcome {
+                    ItemOutcome::Copied(bytes) => {
+                        (ProgressPhase::Finished, bytes, None)
+                    },
+                    ItemOutcome::Skipped => {
+                        (ProgressPhase::Skipped, item.size, None)
+                    },
+                    ItemOutcome::Cancelled => return None,
+                    ItemOutcome::Failed(kind, message) => {
+                        log_warn!(
+                            "copy failed ({kind:?}): {} -> {} | {message}",
+                            item.src.display(),
+                            item.dst.display(),
+                        );
+
+                        failure = Some(CopyFailure::new(item, kind, message));
+                        (ProgressPhase::Failed, 0, Some(kind))
+                    },
+                };
+                let processed_files =
+                    items_processed.fetch_add(1, Ordering::Relaxed) + 1;
+                if let Some(cb) = callback {
+                    cb(ProgressUpdate {
+                        phase,
+                        processed_files,
+                        file_name,
+                        file_bytes,
+                        error,
+                    });
+                }
+                Some((phase, failure))
             }
-            Some((phase, failure))
-        }
-    }))
-    .buffer_unordered(concurrency.max(1))
-    .for_each(|phase| {
-        match phase {
-            Some((ProgressPhase::Finished, _)) => summary.copied += 1,
-            Some((ProgressPhase::Skipped, _)) => summary.skipped += 1,
-            Some((ProgressPhase::Failed, Some(failure))) => {
-                summary.failed += 1;
-                summary.failures.push(failure);
-            },
-            None => summary.cancelled += 1,
-            _ => unreachable!("only terminal phases reach the summary"),
-        }
-        std::future::ready(())
-    })
-    .await;
+        }))
+        .buffer_unordered(concurrency.max(1))
+        .for_each(|phase| {
+            match phase {
+                Some((ProgressPhase::Finished, _)) => summary.copied += 1,
+                Some((ProgressPhase::Skipped, _)) => summary.skipped += 1,
+                Some((ProgressPhase::Failed, Some(failure))) => {
+                    summary.failed += 1;
+                    summary.failures.push(failure);
+                },
+                None => summary.cancelled += 1,
+                _ => unreachable!("only terminal phases reach the summary"),
+            }
+            std::future::ready(())
+        })
+        .await;
 
-    summary.was_cancelled = control.is_cancelled();
-    Ok(summary)
+        summary.was_cancelled = control.is_cancelled();
+        Ok(summary)
+    }
 }
 
 async fn copy_item(

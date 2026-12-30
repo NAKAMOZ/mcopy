@@ -138,6 +138,11 @@ and damaged output are reported separately. Links are copied as links.
 Use `mcopy photos backup --verify` or `mcopy paste backup --verify` to select
 verification from the command line and skip the initial choice.
 
+Use `mcopy photos backup --stream` for a large tree. Direct copies in this
+mode scan up to 128 entries at a time, display a running count and check
+free space per batch. The remaining total is unknown. Earlier batches may
+finish before an insufficient-space error. See [measurements](docs/PERFORMANCE.md).
+
 Before transferring, mcopy estimates required space per destination volume.
 Skipped branches cost nothing. A replacement needs space for the entire new
 file while the old file still exists. Pending prompts are checked after your

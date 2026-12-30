@@ -4,9 +4,9 @@
 
 | Alan | Güncel durum |
 | --- | --- |
-| Son tamamlanan iş | F03 · Hedefteki boş alanı kontrol et |
+| Son tamamlanan iş | P02 · Çok büyük klasörlerde bellek kullanımını sınırla |
 | Üzerinde çalışılan görev | Yok |
-| Sıradaki adım | **P02** · Çok büyük klasörlerde bellek kullanımını sınırla. |
+| Sıradaki adım | **P03** · Eşzamanlılığı depolama ortamına göre ayarla. |
 | Engel veya bekleyen karar | H05 · Gerçek ağ paylaşımında çift yönlü kopyalama testi kullanıcı isteğiyle beklemede. |
 
 Sürüm numaraları önerilen çalışma sırasını gösterir. Önce doğrulanan hataları ele al. Sonraki aşamalarda ölçümlere ve test sonuçlarına göre öncelikleri güncelle.
@@ -152,10 +152,10 @@ Bu bölümdeki maddeler kod incelemesinden geliyor. Önce ilgili ortamda davran�
   - [x] İlk dosyaya kadar geçen süreyi, en yüksek bellek kullanımını, aktarım hızını ve iptal gecikmesini aynı koşullarda birden fazla kez ölç.
   - [x] **Kabul** — Deneme komutları, veri boyutları, ortam, `-j` değeri ve başlangıç ölçümleri kayıtlı. P02 ve P03 için kıyaslama yapılabiliyor.
 
-- [ ] **P02 · Çok büyük klasörlerde bellek kullanımını sınırla** · P01 ve R03 sonrasında · [Tarama](src/copy/walk.rs) · [Planlama](src/cli/commands.rs)
-  - [ ] Tüm öğeleri belleğe alan planı, tarayıcının sınırlı bir kuyruğa iş gönderdiği bir prototiple karşılaştır.
-  - [ ] Toplam henüz bilinmiyorken ilerlemeyi anlaşılır göster. Boş klasörleri, önceden çözülen çakışmaları, duraklatmayı ve iptali koru.
-  - [ ] **Kabul** — Aynı ağaçta içerik ve hata sayıları eşleşiyor. En yüksek bellek ve ilk dosyaya kadar geçen süre P01 ile karşılaştırıldı. Seçilen yaklaşımı sonuçlarıyla kaydet.
+- [x] **P02 · Çok büyük klasörlerde bellek kullanımını sınırla** · P01 ve R03 sonrasında · [Tarama](src/copy/walk.rs) · [Planlama](src/cli/commands.rs)
+  - [x] Tüm öğeleri belleğe alan planı, tarayıcının sınırlı bir kuyruğa iş gönderdiği bir prototiple karşılaştır.
+  - [x] Toplam henüz bilinmiyorken ilerlemeyi anlaşılır göster. Boş klasörleri, önceden çözülen çakışmaları, duraklatmayı ve iptali koru.
+  - [x] **Kabul** — Aynı ağaçta içerik ve hata sayıları eşleşiyor. En yüksek bellek ve ilk dosyaya kadar geçen süre P01 ile karşılaştırıldı. Seçilen yaklaşımı sonuçlarıyla kaydet.
 
 - [ ] **P03 · Eşzamanlılığı depolama ortamına göre ayarla** · P01 sonrasında · [İşçi sayısı](src/util/path.rs) · [Dizinler](src/copy/walk.rs)
   - [ ] Tarama, dizin oluşturma ve kopyalamanın toplam eşzamanlılığını ölç. Çoklu kaynaklarda aynı anda açılan dosya sayısını izle.
@@ -244,6 +244,7 @@ Yeni kayıtları en üste ekle. Tarih veya commit, görev kimliği, doğrulama s
 
 | Tarih veya commit | Görev | Yapılan ve doğrulanan | Sonraki adım veya engel |
 | --- | --- | --- | --- |
+| 2026-12-30 | P02 | Windows’ta 185 test ve Clippy geçti. 128 öğelik paketlerle boş klasörler, çakışma kararları ve hata sayıları eşleşti. SSD’de küçük dosyalarda ilk tamamlanma ortancası 168 ms’den 13 ms’ye düştü. [Sonuçlar](docs/PERFORMANCE.md). | P03 · Eşzamanlılığı depolama ortamına göre ayarla. |
 | 2026-12-30 | P01 | [Ölçüm aracı](examples/measure.rs) ve [18 yerel deneme](docs/PERFORMANCE.md) hazır. SSD ve HDD ölçüldü, Clippy geçti. Ağ paylaşımı bağlı olmadığı için ağ ölçümü açık. | P02 · Çok büyük klasörlerde bellek kullanımını sınırla. |
 | 2026-12-30 | F03 | Windows’ta 184 test ve Clippy geçti. Tam sınır, eksik alan, ölçülemeyen paylaşım, atlama ve yazma başladıktan sonra benzetilen disk dolması sınandı. Eski hedef korundu. | P01 · Tekrarlanabilir performans ölçümü oluştur. |
 | 2026-12-28 | F02 | Windows’ta 175 test ve Clippy geçti. Aynı uzunluktaki kaynak değişimi ve geçici çıktı bozukluğu ayrı sınıflandırıldı. Eski hedef korundu, yalnızca hatalı dosya yeniden denendi. CLI’da boş ve küçük dosyalar doğrulandı. | F03 · Geçici dosya ve atlama kararlarını alan hesabına kat. |

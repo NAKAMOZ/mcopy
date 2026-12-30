@@ -38,3 +38,24 @@ was mounted. Run the same commands with a writable UNC root for SMB.
 | HDD | Small | 4 | 101.037 | 11564 | 17.261 | 2.83 |
 | HDD | Large | 4 | 17.054 | 13912 | 3692.975 | 1.306 |
 | HDD | Deep | 4 | 187.598 | 11048 | 5.83 | 1.206 |
+
+## P02 bounded scan
+
+Same setup with `--stream` appended to each invocation. The pull queue
+stops scanning at 128 entries and drains before asking for another batch.
+Memory also includes one directory cursor per ancestor and the failure list.
+Directory decisions follow descendants across batches.
+
+| Volume | Shape | Workers | First file ms | Peak KiB | MiB/s | Cancel ms |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| SSD | Small | 4 | 12.515 | 11176 | 12.837 | 0.348 |
+| SSD | Large | 4 | 20.042 | 14092 | 3090.593 | 3.308 |
+| SSD | Deep | 4 | 72.166 | 11224 | 3.12 | 0.323 |
+| HDD | Small | 4 | 6.778 | 10992 | 17.836 | 0.249 |
+| HDD | Large | 4 | 17.178 | 14012 | 3628.982 | 1.683 |
+| HDD | Deep | 4 | 24.888 | 11160 | 6.423 | 0.329 |
+
+For small files the first completion moved from 168 to 13 ms on SSD and
+101 to 7 ms on HDD. Peak working set fell by 1,012 and 572 KiB respectively.
+Large-file peaks rose slightly. Direct copies offer this mode explicitly.
+Full planning remains useful for whole-volume space checks and known totals.

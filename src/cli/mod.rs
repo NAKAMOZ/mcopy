@@ -27,6 +27,10 @@ pub struct Args {
     #[arg(long, global = true)]
     pub verify: bool,
 
+    /// Copy in bounded batches with an unknown total (direct copies only)
+    #[arg(long)]
+    pub stream: bool,
+
     /// Disable the terminal progress bars
     #[arg(long)]
     pub no_progress: bool,
