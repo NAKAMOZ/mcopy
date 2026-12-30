@@ -131,23 +131,35 @@ fn unc_copy_round_trip() {
     );
     let remote = tempfile::tempdir_in(share).unwrap();
     let local = tempfile::tempdir().unwrap();
-    let input = local.path().join("sample.txt");
-    let output = local.path().join("out");
-    fs::write(&input, b"round trip").unwrap();
-    let network = remote.path().canonicalize().unwrap();
-    for (src, dst) in [
-        (input, network.clone()),
-        (network.join("sample.txt"), output.clone()),
+    let verbatim = remote.path().canonicalize().unwrap();
+    assert!(
+        matches!(verbatim.components().next(), Some(Component::Prefix(p))
+        if matches!(p.kind(), Prefix::VerbatimUNC(..)))
+    );
+
+    // Exercise both the ordinary copy and the verified staging path over SMB.
+    let data: Vec<u8> = (0..=255).cycle().take(512 * 1024 + 7).collect();
+    for (network, name, verify) in [
+        (remote.path(), "sample.bin", false),
+        (verbatim.as_path(), "doğrulama örneği.bin", true),
     ] {
-        let result = Command::new(env!("CARGO_BIN_EXE_mcopy"))
-            .arg(src)
-            .arg(dst)
-            .arg("--no-progress")
-            .output()
-            .unwrap();
-        assert!(result.status.success(), "{result:?}");
+        let input = local.path().join(name);
+        let output = local.path().join("out");
+        fs::write(&input, &data).unwrap();
+        let copy = |src: &std::path::Path, dst: &std::path::Path| {
+            let mut cmd = Command::new(env!("CARGO_BIN_EXE_mcopy"));
+            cmd.arg(src).arg(dst).arg("--no-progress");
+            if verify {
+                cmd.arg("--verify");
+            }
+            let result = cmd.output().unwrap();
+            assert!(result.status.success(), "{cmd:?}: {result:?}");
+            assert!(fs::read(dst.join(name)).unwrap() == data, "{cmd:?}");
+        };
+        copy(&input, network);
+        copy(&network.join(name), &output);
     }
-    assert_eq!(fs::read(output.join("sample.txt")).unwrap(), b"round trip");
+    remote.close().unwrap();
 }
 
 #[test]

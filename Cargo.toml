@@ -6,12 +6,11 @@ path = "src/main.rs"
 name = "mcopy"
 version = "1.0.0"
 edition = "2024"
-rust-version = "1.88"
+rust-version = "1.101"
 authors = ["Nevzat ÇELİKKANAT"]
 description = "Fast, queue-aware file and folder copying built around the native right-click workflow"
 readme = "README.md"
 repository = "https://github.com/NAKAMOZ/mcopy"
-homepage = "https://github.com/NAKAMOZ/mcopy"
 license = "MIT"
 keywords = ["copy", "file-manager", "clipboard", "context-menu", "gui"]
 categories = ["command-line-utilities", "filesystem"]
@@ -26,11 +25,11 @@ inherits = "release"
 
 [dependencies]
 # Core dependencies (cross-platform)
-clap = { version = "4.6.5", features = ["derive"] }
-futures = "0.3.33"
+clap = { version = "4.6.10", features = ["derive"] }
+futures = "0.3.34"
 indicatif = "0.18.6"
 num_cpus = "1.17.0"
-tokio = { version = "1.53.1", features = [
+tokio = { version = "1.55.1", features = [
     "rt-multi-thread",
     "fs",
     "io-util",
@@ -39,35 +38,36 @@ tokio = { version = "1.53.1", features = [
     "sync",
     "time",
 ] }
-anyhow = "1.0.104"
-arboard = "3.6.1"  # Cross-platform clipboard
-dirs = "6.0.0"       # Per-user dir resolution (home, runtime, local data)
+anyhow = "1.0.105"
+arboard = "3.7.0"    # Cross-platform clipboard
+dirs = "7.0.0"       # Per-user dir resolution (home, runtime, local data)
 tempfile = "3.27.0"  # Stage replacements next to the destination
 
 # Update checking. rustls rather than native-tls on purpose: linking the
 # system OpenSSL would add a runtime .so dependency the AppImage does not
 # bundle, and the AppImage has to run on distros we never built against.
-# `-native-roots` still trusts the OS certificate store, so a corporate root
-# CA keeps working.
-reqwest = { version = "0.12", default-features = false, features = [
-    "rustls-tls-native-roots",
+# reqwest 0.13 uses the platform verifier with rustls for OS trust roots.
+reqwest = { version = "0.13.6", default-features = false, features = [
+    "rustls",
     "json",
     "stream",
 ] }
-serde = { version = "1", features = ["derive"] }
+serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1"
-semver = "1"        # "0.3.10" > "0.3.9" — a string compare gets this wrong
-sha2 = "0.10"       # Verify a download before executing it
+semver = "1.0.28"    # "0.3.10" > "0.3.9" — a string compare gets this wrong
+sha2 = "0.11.3"      # Verify a download before executing it
 
-# GPUI UI
-gpui = "0.2.2"
+# GPUI 0.3 keeps native window backends in gpui_platform.
+gpui = "0.3.0"
+gpui_platform = { version = "0.3.0", features = ["wayland", "x11", "font-kit"] }
 
 [target.'cfg(unix)'.dependencies]
 rustix = { version = "1", features = ["fs"] }
 
 # Windows-specific dependencies
 [target.'cfg(windows)'.dependencies]
-windows = { version = "0.61", features = ["Storage"], optional = true }
+# ApplicationData::LocalFolder requires Storage_Search.
+windows = { version = "0.62", features = ["Storage_Search"], optional = true }
 winreg = "0.55"
 is_elevated = "0.1"
 windows-sys = { version = "0.61", features = [
@@ -85,8 +85,3 @@ windows-sys = { version = "0.61", features = ["Win32_System_ProcessStatus"] }
 # Windows build dependencies
 [target.'cfg(windows)'.build-dependencies]
 embed-resource = "2.4"
-
-# GPUI 0.2 uses stacksafe 0.1, which pins its macro to =0.1.4. Keep the
-# runtime and use the published macro with the proc-macro-error2 fix.
-[patch.crates-io]
-stacksafe-macro = { path = "compat/stacksafe-macro" }

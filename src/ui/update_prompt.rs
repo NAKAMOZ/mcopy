@@ -5,9 +5,8 @@
 //! has its own UI. This window exists to ask permission and to say what
 //! happened, nothing more.
 
-use crate::ui::assets::register_fonts;
 use crate::ui::notice::notice_window_options;
-use crate::ui::shutdown::{self, quit_when_last_window_closes};
+use crate::ui::shutdown;
 use crate::ui::theme::{ButtonTone, Palette};
 use crate::ui::widgets::{action_button, logo_mark};
 use crate::update::{self, UpdateInfo, UpdateStyle};
@@ -257,30 +256,18 @@ impl Render for UpdatePrompt {
 
 /// Show the prompt and block until the user closes it.
 pub fn show_update_prompt(info: UpdateInfo) {
-    let info = Arc::new(info);
-
-    Application::new().run(move |cx| {
-        register_fonts(cx);
-        quit_when_last_window_closes(cx);
-
-        let bounds = Bounds::centered(None, size(px(WIDTH), px(HEIGHT)), cx);
-
-        let opened = cx.open_window(notice_window_options(bounds), {
-            let info = info.clone();
-            move |_, cx| {
-                cx.new(move |_| UpdatePrompt {
-                    info: info.clone(),
-                    phase: Arc::new(Mutex::new(Phase::Asking)),
-                    appearance_observer: None,
-                })
-            }
-        });
-
-        if opened.is_err() {
-            cx.quit();
-            return;
-        }
-
-        cx.activate(true);
+    super::run_app(async move |cx| {
+        super::open_window(
+            cx,
+            size(px(WIDTH), px(HEIGHT)),
+            notice_window_options,
+            UpdatePrompt {
+                info: Arc::new(info),
+                phase: Arc::new(Mutex::new(Phase::Asking)),
+                appearance_observer: None,
+            },
+        )
+        .await?;
+        Ok(())
     });
 }

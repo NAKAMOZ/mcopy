@@ -97,11 +97,24 @@ pub fn expected_digest(manifest: &str, file_name: &str) -> Option<String> {
 /// Hash a downloaded file.
 pub fn digest_of(path: &std::path::Path) -> anyhow::Result<String> {
     use sha2::{Digest, Sha256};
+    use std::{fmt::Write, io::Read};
 
     let mut file = std::fs::File::open(path)?;
     let mut hasher = Sha256::new();
-    std::io::copy(&mut file, &mut hasher)?;
-    Ok(format!("{:x}", hasher.finalize()))
+    let mut buf = [0; 16 * 1024];
+    loop {
+        match file.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => hasher.update(&buf[..n]),
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(e.into()),
+        }
+    }
+    let mut digest = String::with_capacity(64);
+    for byte in hasher.finalize() {
+        write!(digest, "{byte:02x}")?;
+    }
+    Ok(digest)
 }
 
 #[cfg(test)]
@@ -214,6 +227,17 @@ mod tests {
         assert_eq!(
             digest_of(&path).unwrap(),
             "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+    }
+
+    #[test]
+    fn digest_includes_the_last_partial_buffer() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("payload");
+        std::fs::write(&path, vec![b'a'; 1_000_000]).unwrap();
+        assert_eq!(
+            digest_of(&path).unwrap(),
+            "cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0"
         );
     }
 }

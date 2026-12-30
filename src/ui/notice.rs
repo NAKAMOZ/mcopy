@@ -10,8 +10,7 @@
 //! This window is the smallest thing that turns those silent exits into an
 //! explanation.
 
-use crate::ui::assets::register_fonts;
-use crate::ui::shutdown::{self, quit_when_last_window_closes};
+use crate::ui::shutdown;
 use crate::ui::theme::{ButtonTone, Palette};
 use crate::ui::widgets::{action_button, logo_mark};
 use crate::{
@@ -225,35 +224,22 @@ fn show(title: &str, message: &str, job: Option<Arc<Recovery>>) {
     let title: SharedString = title.to_string().into();
     let message: SharedString = message.to_string().into();
 
-    Application::new().run(move |cx| {
-        register_fonts(cx);
-        quit_when_last_window_closes(cx);
-
-        let bounds =
-            Bounds::centered(None, size(px(NOTICE_WIDTH), px(height)), cx);
-
-        let opened = cx.open_window(notice_window_options(bounds), {
-            let title = title.clone();
-            let message = message.clone();
-            move |_, cx| {
-                cx.new(move |_| NoticeWindow {
-                    title: title.clone(),
-                    message: message.clone(),
-                    appearance_observer: None,
-                    job: job.clone(),
-                    runtime: runtime.clone(),
-                    active: None,
-                })
-            }
-        });
-
-        if opened.is_err() {
-            // Nothing more we can do; the caller already wrote to stderr.
-            cx.quit();
-            return;
-        }
-
-        cx.activate(true);
+    super::run_app(async move |cx| {
+        super::open_window(
+            cx,
+            size(px(NOTICE_WIDTH), px(height)),
+            notice_window_options,
+            NoticeWindow {
+                title,
+                message,
+                appearance_observer: None,
+                job,
+                runtime,
+                active: None,
+            },
+        )
+        .await?;
+        Ok(())
     });
 }
 

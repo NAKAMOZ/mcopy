@@ -105,8 +105,9 @@ Nautilus (GNOME) and Dolphin (KDE) are supported. Thunar is not — see
 
 ### Building from source
 
-Use Rust 1.88.0 or newer. CI checks the locked dependencies with Rust 1.88.0
-on Windows and runs the test suite with stable Rust on all three platforms.
+Use Rust 1.101.0 or newer. With rustup, [rust-toolchain.toml](rust-toolchain.toml)
+selects 1.101.0 for this repository. CI checks that version on Windows and
+runs the test suite with stable Rust on all three platforms.
 
 ```bash
 cargo build --release --locked
@@ -411,7 +412,7 @@ Packaging uses the following identity information.
 | App id `io.github.nakamoz.mcopy` | `mcopy::APP_ID` in `src/lib.rs` |
 | Publisher `NAKAMOZ` | `mcopy::APP_PUBLISHER` |
 | Copyright | `mcopy::APP_COPYRIGHT` |
-| Version, description, homepage, license, author | `Cargo.toml` `[package]` |
+| Version, description, repository URL, license, author | `Cargo.toml` `[package]` |
 | Store name and publisher | `packaging/windows/store/AppxManifest.xml` |
 | Store product ID, family and SID | `packaging/windows/store/Product.json` |
 
@@ -462,6 +463,27 @@ cargo clippy --all-targets --locked -- -D warnings
 cargo test --locked
 ```
 
+### Windows SMB test
+
+Run [test-smb.ps1](scripts/test-smb.ps1) from PowerShell 7.2 or newer. It
+tests both Windows builds, copying files to the share and back over ordinary
+and extended UNC paths. The extended path also exercises `--verify` with a
+Unicode filename. The test uses temporary directories on both ends.
+
+```powershell
+# Local Docker Desktop with Linux containers
+./scripts/test-smb.ps1
+
+# Or use an existing writable scratch directory
+./scripts/test-smb.ps1 -Share '\\server\scratch'
+```
+
+Docker mode needs [alternate SMB ports](https://learn.microsoft.com/en-us/windows-server/storage/file-server/smb-ports)
+on Windows 11 24H2 or later, or Windows Server 2025 or later. It runs Samba
+on a random loopback port with a disposable account and requires SMB 3
+encryption. The script removes its mapping and container on exit. To measure
+network throughput, use a separate host and the [benchmark guide](docs/PERFORMANCE.md).
+
 ### Checking before you push
 
 `scripts/preflight.sh` runs what CI runs, in about three seconds against a warm
@@ -475,12 +497,10 @@ cargo test --locked
 It keeps going after a failure, so one run reports every problem rather than
 making you fix and re-run.
 
-What it cannot cover is **Windows and macOS**. CI builds on all three, and the
-`#[cfg(target_os)]` code behind those never compiles here. Cross-checking is not
-available either: `ring`, pulled in by gpui's HTTP client, compiles C for the
-target, so `cargo check --target x86_64-pc-windows-msvc` wants MSVC's `lib.exe`
-and the Apple target wants an osxcross toolchain — a rustup target alone is not
-enough. Treat a green preflight as "the Linux job will pass", nothing more.
+The preflight script covers Linux. CI also builds the platform-specific code
+for **Windows and macOS**. Cross-checking those targets requires a native C
+toolchain for dependencies such as `aws-lc-sys`. Installing the Rust target
+alone won't provide the MSVC or Apple build tools.
 
 For the packaging job in a clean environment, or a build history to look back
 at, there is a local Jenkins in [ci/jenkins/](ci/jenkins/):

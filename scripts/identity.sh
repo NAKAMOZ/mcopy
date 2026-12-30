@@ -60,7 +60,7 @@ APP_COPYRIGHT="$(_read_rust_const APP_COPYRIGHT)"
 
 APP_VERSION="$(_read_cargo_field version)"
 APP_DESCRIPTION="$(_read_cargo_field description)"
-APP_HOMEPAGE="$(_read_cargo_field homepage)"
+APP_HOMEPAGE="$(_read_cargo_field repository)"
 APP_LICENSE="$(_read_cargo_field license)"
 
 APP_SUPPORT_URL="${APP_HOMEPAGE}/issues"

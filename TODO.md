@@ -4,10 +4,10 @@
 
 | Alan | Güncel durum |
 | --- | --- |
-| Son tamamlanan iş | F04 · Kesintiden sonra kopyalamayı sürdür |
+| Son tamamlanan iş | H05 · Windows ve Docker Samba paylaşımlarında UNC kopyalamayı doğrula |
 | Üzerinde çalışılan görev | Yok |
 | Sıradaki adım | **P01 ve P03** · Test paylaşımı hazır olunca ağ ölçümlerini tamamla. Sıradaki özellik **F05**. |
-| Engel veya bekleyen karar | H05 · Gerçek ağ testi kullanıcı isteğiyle bekliyor. P01 ve P03 için bağlı test paylaşımı yok. |
+| Engel veya bekleyen karar | P01 ve P03 için ayrı bir makinede performans ölçümü yapılacak test paylaşımı gerekiyor. |
 
 Sürüm numaraları önerilen çalışma sırasını gösterir. Önce doğrulanan hataları ele al. Sonraki aşamalarda ölçümlere ve test sonuçlarına göre öncelikleri güncelle.
 
@@ -59,11 +59,11 @@ Sürüm numaraları önerilen çalışma sırasını gösterir. Önce doğrulana
   - [x] Aynı kilit yardımcısını kullanan pano yazma ve hata penceresi işlemlerinin birbirinden bağımsız kaldığını doğrula. Kilit alma hatalarını “başka işlem çalışıyor” durumundan ayır.
   - [x] **Kabul** — İlk işlem canlıyken ikinci süreç bekletiliyor veya reddediliyor. Normal kapanma ve beklenmedik sonlanma sonrasında yeni işlem kilidi alabiliyor. Üçüncü süreç aktif kilidi aşamıyor.
 
-- [ ] **H05 · Yüksek · Windows ağ yollarını mutlak tut** · [Yol işlemleri](src/util/path.rs) · [Pano kaydı](src/clipboard/state.rs)
+- [x] **H05 · Yüksek · Windows ağ yollarını mutlak tut** · [Yol işlemleri](src/util/path.rs) · [Pano kaydı](src/clipboard/state.rs)
   - [x] `\\?\UNC\server\share\dir` girdisinin `UNC\server\share\dir` biçiminde göreli yola dönüştüğünü birim testine ekle.
   - [x] Dosya işlemlerinde özgün yolu koru. Görüntüleme için sadeleştirirken UNC ağ yollarını ve sürücü yollarını ayrı işle.
   - [x] Normal ve uzun UNC yollarının, uzun sürücü yollarının ve sürücü köklerinin pano kaydında mutlak kaldığını doğrula. Yerel uzun yol biçimini depodan yeniden oku.
-  - [ ] **Kabul** — Gerçek bir test paylaşımında kaynak ve hedef yönlerini ayrı ayrı dene. Yazılabilir test klasörünü `MCOPY_TEST_SHARE` olarak ayarladıktan sonra `cargo test --locked --test cli_conflicts unc_copy_round_trip -- --ignored --exact` çalıştır.
+  - [x] **Kabul** — Gerçek bir test paylaşımında kaynak ve hedef yönlerini ayrı ayrı dene. [SMB testini](scripts/test-smb.ps1) Docker ile veya `-Share` vererek iki Windows yapılandırmasında çalıştır.
 
 ### Çakışmalar, dosya özellikleri ve temizleme
 
@@ -245,6 +245,8 @@ Yeni kayıtları en üste ekle. Tarih veya commit, görev kimliği, doğrulama s
 
 | Tarih veya commit | Görev | Yapılan ve doğrulanan | Sonraki adım veya engel |
 | --- | --- | --- | --- |
+| 2026-12-30 | H05 | Windows SMB ve Docker Samba üzerinde iki Windows yapılandırmasıyla gidiş dönüş testi geçti. Normal UNC yolunda doğrudan kopyalama, uzun UNC biçiminde Türkçe dosya adıyla `--verify` denendi. İki yönde de içerik doğrulandı. Docker testi iki kez çalıştırıldı ve her seferinde eşleme ile konteyner kaldırıldı. | P01 ve P03 için fiziksel ağ performansı ayrıca ölçülecek. |
+| 2026-12-30 | R08–R09 | GPUI 0.3 ile StackSafe yaması kaldırıldı. Rust 1.99.1, GPUI makrosundaki `trim_prefix` çağrısını derleyemedi. Rust 1.101.0 ile Windows’ta biçim, iki Clippy denetimi, standart 233 ve Store 194 test geçti. Çakışma sırasında iptal, öğeyi atladı ve iki pencere de kapandı. | H05 için yazılabilir ağ paylaşımı yoktu. Linux ve macOS denetimleri CI’da. |
 | 2026-12-30 | F04 | Alt süreç 4 MiB güvenli yazımdan sonra sonlandırıldı. İlk dosya değişmedi, ikinci dosyada kalan 128 bayt yazıldı. Kaynak, hedef ve geçici dosya değişiklikleri reddedildi. İptal, baştan başlama ve temizleme geçti. Windows’ta standart 232 ve Store 194 test, biçim ve Clippy denetimleri geçti. H05, kurulu paket ve gerçek masaüstü denemeleri yapılmadı. | F05 · Kopyalama kuyruğu ekle. |
 | 2026-12-30 | P03 | Beş eşzamanlı kaynakta -j 1 ve -j 4 sınırları doğrulandı. Açık veri dosyası tepe sayıları 2 ve 8. [SSD ve HDD kıyaslaması](docs/PERFORMANCE.md) kaydedildi. Ağ ölçümü bekliyor. | F04 · Kesintiden sonra kopyalamayı sürdür. |
 | 2026-12-30 | P02 | Windows’ta 185 test ve Clippy geçti. 128 öğelik paketlerle boş klasörler, çakışma kararları ve hata sayıları eşleşti. SSD’de küçük dosyalarda ilk tamamlanma ortancası 168 ms’den 13 ms’ye düştü. [Sonuçlar](docs/PERFORMANCE.md). | P03 · Eşzamanlılığı depolama ortamına göre ayarla. |
@@ -252,7 +254,7 @@ Yeni kayıtları en üste ekle. Tarih veya commit, görev kimliği, doğrulama s
 | 2026-12-30 | F03 | Windows’ta 184 test ve Clippy geçti. Tam sınır, eksik alan, ölçülemeyen paylaşım, atlama ve yazma başladıktan sonra benzetilen disk dolması sınandı. Eski hedef korundu. | P01 · Tekrarlanabilir performans ölçümü oluştur. |
 | 2026-12-28 | F02 | Windows’ta 175 test ve Clippy geçti. Aynı uzunluktaki kaynak değişimi ve geçici çıktı bozukluğu ayrı sınıflandırıldı. Eski hedef korundu, yalnızca hatalı dosya yeniden denendi. CLI’da boş ve küçük dosyalar doğrulandı. | F03 · Geçici dosya ve atlama kararlarını alan hesabına kat. |
 | 2026-12-28 | F01 | Windows’ta 198 test ve Clippy geçti. Kilit kalkınca yalnızca başarısız dosya yazıldı. Düzenlenmiş başarılı çıktı ve bilerek atlanan dosya korundu. Sonradan oluşan çakışma tekrar değerlendirildi. | F02 · Kaynak değişimini ve bozuk çıktıyı ayır. |
-| 2026-12-28 | R09 | `cargo tree` ve `cargo report future-incompatibilities` ile E0365, GPUI 0.2.2 → StackSafe 0.1.4 → proc-macro-error2 2.0.1 zincirinde doğrulandı. Uyumlu güncelleme bulunmadı. Ayrı GPUI 0.3 denemesi pencere API’sinde değişiklik gerektirdi. [Uyumluluk katmanı](compat/stacksafe-macro/src/lib.rs) aynı çağrıları üreten yayımlanmış 1.0.3 makrosunu kullanıyor. İki Windows yapısında da `--future-incompat-report` sıfır bağımlılık bildirdi. | GPUI, StackSafe 0.1’i bıraktığında yerel Cargo yamasını kaldır ve testleri tekrarla. |
+| 2026-12-28 | R09 | `cargo tree` ve `cargo report future-incompatibilities` ile E0365, GPUI 0.2.2 → StackSafe 0.1.4 → proc-macro-error2 2.0.1 zincirinde doğrulandı. Uyumlu güncelleme bulunmadı. Ayrı GPUI 0.3 denemesi pencere API’sinde değişiklik gerektirdi. Geçici uyumluluk katmanı aynı çağrıları üreten yayımlanmış 1.0.3 makrosunu kullandı. İki Windows yapısında da `--future-incompat-report` sıfır bağımlılık bildirdi. | GPUI, StackSafe 0.1’i bıraktığında yerel Cargo yamasını kaldır ve testleri tekrarla. |
 | 2026-12-28 | R08 | Rust 1.85.0 kilitli derlemede `ar_archive_writer 0.5.1` içindeki zincirli `let` koşullarında E0658 verdi. Projedeki yol kodu da bu sözdizimini kullanıyor. Rust 1.88.0 ile Windows’ta iki yapılandırmanın `check --all-targets` ve `build` denetimleri, Linux’ta menü testleri ve AppImage derlemesi geçti. | CI, Windows’ta iki yapılandırmayı 1.88.0 ile denetliyor. Üç platformda kararlı Rust testleri sürüyor. |
 | 2026-12-28 | R07 | Saniyede bir bayt gönderen yerel sunucuda eski istemci 6,03 saniyede durdu. Yeni indirme 7,06 saniyede doğrulandı. Sorgu toplam 6 saniye, indirme bağlantısı 10 saniye ve her veri bekleme süresi 30 saniye ile sınırlı. Takılan paket ve sağlama toplamı istekleri kısa test zaman aşımıyla sonlandı. Hatalı paket temizlendi, önceki dosya korundu. | Store yapısı güncelleme modülünü derlemiyor. Canlı kurulum yapılmadı. |
 | 2026-12-28 | R06 | Ubuntu’da mevcut 1.0.0 AppImage taşındığında kayıt eski yolu gösterdi. Yeni derlenen aynı sürümle [paket testi](scripts/test-appimage-menus.sh) geçti. Taşınma ve eksik Nautilus betiği onarıldı. Seçim ve iki Dolphin komutu tekrar açılışta korundu. Windows’ta eksik komut anahtarı ve bekleyen seçim de doğrulandı. | Gerçek Explorer, Finder, Nautilus ve Dolphin arayüzleri sürüm öncesi doğrulanmalı. |

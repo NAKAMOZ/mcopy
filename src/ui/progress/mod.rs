@@ -6,10 +6,8 @@ pub(crate) use state::format_bytes;
 
 use crate::CopyController;
 use crate::copy::ConflictReceiver;
-use crate::ui::assets::register_fonts;
-use crate::ui::shutdown::{
-    self, ShutdownRequest, quit_when_last_window_closes,
-};
+use crate::ui::conflict::open_conflict_window;
+use crate::ui::shutdown::{self, ShutdownRequest};
 use crate::ui::theme::{ButtonTone, Palette, WINDOW_HEIGHT, WINDOW_WIDTH};
 use crate::ui::widgets::{
     action_button, brand_mark, controls_row, counter_display, drag_region,
@@ -524,63 +522,41 @@ pub fn show_progress_window(
     controller: CopyController,
     conflict_rx: Option<ConflictReceiver>,
 ) {
-    Application::new().run(move |cx| {
-        register_fonts(cx);
-        quit_when_last_window_closes(cx);
+    super::run_app(async move |cx| {
+        // Never continue a copy invisibly if the progress window fails.
+        super::open_window(
+            cx,
+            size(px(WINDOW_WIDTH), px(WINDOW_HEIGHT)),
+            progress_window_options,
+            ProgressWindow::new(progress, controller.clone()),
+        )
+        .await
+        .inspect_err(|_| controller.cancel())?;
 
         if let Some(mut rx) = conflict_rx {
-            let control = controller.clone();
-            cx.spawn(async move |cx| {
-                while let Some(request) = rx.recv().await {
-                    if control.is_cancelled() {
+            while let Some(request) = rx.recv().await {
+                if controller.is_cancelled() {
+                    break;
+                }
+                let Ok((handle, closed)) =
+                    open_conflict_window(request, cx).await
+                else {
+                    crate::log_error!("Could not open the conflict dialog");
+                    controller.cancel();
+                    break;
+                };
+                // Only one prompt can be outstanding. Close it immediately
+                // when the progress window cancels the operation.
+                tokio::select! {
+                    _ = closed => {},
+                    _ = controller.cancelled() => {
+                        let _ = handle.update(cx, |_, window, _| shutdown::close(window));
                         break;
-                    }
-                    let opened = cx.update(|cx| crate::ui::conflict::open_conflict_window(request, cx));
-                    let Ok(Ok((handle, closed))) = opened else {
-                        crate::log_error!("Could not open the conflict dialog");
-                        control.cancel();
-                        break;
-                    };
-                    // Only one prompt can be outstanding. Close it immediately
-                    // when the progress window cancels the operation.
-                    tokio::select! {
-                        _ = closed => {},
-                        _ = control.cancelled() => {
-                            let _ = handle.update(cx, |_, window, _| shutdown::close(window));
-                            break;
-                        }
                     }
                 }
-            })
-            .detach();
-        }
-
-        let bounds = Bounds::centered(
-            None,
-            size(px(WINDOW_WIDTH), px(WINDOW_HEIGHT)),
-            cx,
-        );
-
-        let opened = cx.open_window(progress_window_options(bounds), {
-            let progress = progress.clone();
-            let controller = controller.clone();
-            move |_, cx| {
-                cx.new(move |_| {
-                    ProgressWindow::new(progress.clone(), controller.clone())
-                })
             }
-        });
-
-        if let Err(error) = opened {
-            // Without a window there is nothing to drive the copy to a visible
-            // conclusion, so cancel rather than copying invisibly.
-            crate::log_error!("could not open the progress window: {error}");
-            controller.cancel();
-            cx.quit();
-            return;
         }
-
-        cx.activate(true);
+        Ok(())
     });
 }
 

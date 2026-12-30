@@ -304,22 +304,18 @@ pub(crate) fn conflict_window_options(bounds: Bounds<Pixels>) -> WindowOptions {
     }
 }
 
-pub(crate) fn open_conflict_window(
+pub(crate) async fn open_conflict_window(
     request: ConflictRequest,
-    cx: &mut App,
+    cx: &AsyncApp,
 ) -> anyhow::Result<(WindowHandle<ConflictWindow>, oneshot::Receiver<()>)> {
-    let bounds = Bounds::centered(
-        None,
-        size(px(CONFLICT_WIDTH), px(CONFLICT_HEIGHT)),
-        cx,
-    );
-
     let (tx, closed) = oneshot::channel();
-    let handle = cx
-        .open_window(conflict_window_options(bounds), move |_, cx| {
-            cx.new(move |_| ConflictWindow::new(request, tx))
-        })?;
-    cx.activate(true);
+    let handle = super::open_window(
+        cx,
+        size(px(CONFLICT_WIDTH), px(CONFLICT_HEIGHT)),
+        conflict_window_options,
+        ConflictWindow::new(request, tx),
+    )
+    .await?;
     Ok((handle, closed))
 }
 

@@ -65,7 +65,7 @@ function Get-McopyIdentity {
         throw 'could not read authors from Cargo.toml [package]'
     }
 
-    $homepage = Read-CargoField 'homepage'
+    $homepage = Read-CargoField 'repository'
 
     [pscustomobject]@{
         AppId       = Read-RustConst 'APP_ID'

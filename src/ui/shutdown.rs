@@ -53,7 +53,7 @@ impl ShutdownRequest {
 /// Both windows register this, so closing the final window always terminates
 /// the process instead of leaving an invisible event loop running.
 pub fn quit_when_last_window_closes(cx: &mut App) {
-    cx.on_window_closed(|cx| {
+    cx.on_window_closed(|cx, _| {
         if cx.windows().is_empty() {
             cx.quit();
         }

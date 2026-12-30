@@ -12,9 +12,8 @@
 #
 #   - Windows and macOS. CI builds on all three, and this repository has real
 #     `#[cfg(target_os)]` code behind those, so a compile error there is
-#     invisible here. Cross-checking is not an option either: `ring` (pulled in
-#     by gpui's HTTP client) builds C for the target, which needs an MSVC or
-#     osxcross toolchain rather than a rustup target.
+#     invisible here. Cross-checking also needs a native C toolchain for
+#     dependencies such as `aws-lc-sys`.
 #   - The workflow files themselves. Use `act` for those; see the README.
 #
 # In practice fmt, clippy and test failures are what actually break CI, and all

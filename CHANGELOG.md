@@ -44,8 +44,10 @@ All notable user-facing changes to this project are documented in this file.
 
 ### Build
 
-- Set the minimum supported Rust version to 1.88 and check it in CI.
-- Use the corrected StackSafe attribute macro with GPUI 0.2.
+- Use Rust 1.101 for GPUI 0.3 and check that toolchain in CI.
+- Migrate window creation to GPUI's asynchronous platform API and remove the
+  StackSafe workaround. Update the download client and SHA-256 verification
+  for reqwest 0.13 and sha2 0.11.
 
 ## [1.0.0] - 2026-12-27
 
