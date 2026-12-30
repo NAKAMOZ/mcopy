@@ -230,7 +230,9 @@ pub async fn run_paste(
                     choice = progress_clone.choose_verification() => choice,
                 }
             };
-            let controller_clone = controller_clone.with_verification(verify);
+            let notices = progress_clone.clone();
+            let controller_clone = controller_clone.with_verification(verify)
+                .with_space_notice(move |message| notices.space_notice(message));
             loop {
                 let total_bytes: u64 =
                     all_files.iter().map(|item| item.size).sum();
@@ -502,7 +504,9 @@ async fn run_legacy(args: Args) -> anyhow::Result<()> {
         );
     }
     let resolver = ConflictResolver::new(policy);
-    let control = CopyController::new().with_verification(args.verify);
+    let control = CopyController::new()
+        .with_verification(args.verify)
+        .with_space_notice(|message| errln!("{message}"));
     let mut src = args
         .src
         .ok_or_else(|| anyhow::anyhow!("Source folder is required"))?;

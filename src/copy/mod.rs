@@ -4,6 +4,7 @@ mod directories;
 mod error;
 mod progress;
 mod retry;
+mod space;
 mod verified;
 mod walk;
 
@@ -137,13 +138,13 @@ pub async fn copy_files_with_options(
     if control.is_cancelled() {
         return Ok(plan.cancelled_summary(&mut items));
     }
-    stream::iter(items.into_iter().map(|mut item| {
-        let blocked = plan.route(
-            &mut item.dst,
-            // A separate inaccessible source may have the same basename
-            // as a skipped directory. It must still prevent consumption.
-            matches!(item.kind, CopyItemKind::Directory),
-        );
+    let planning = control.clone();
+    let policy = conflict.policy();
+    let work = tokio::task::spawn_blocking(move || {
+        space::prepare(items, &plan, policy, &planning, space::available)
+    })
+    .await?;
+    stream::iter(work.into_iter().map(|(mut item, blocked)| {
         let callback = callback.as_ref().map(|cb| cb as &ProgressCallback);
         let items_processed = items_processed.clone();
         let control = control.clone();
@@ -310,6 +311,12 @@ async fn copy_leaf(
                     ));
                 },
                 ConflictAction::Overwrite => {
+                    if conflict.policy() == ConflictPolicy::Ask
+                        && let Some(failure) =
+                            space::check_one(item, control).await
+                    {
+                        return Ok(failure);
+                    }
                     if control.verify && matches!(item.kind, CopyItemKind::File)
                     {
                         return verified::copy(item, control, on_chunk, true)
@@ -335,6 +342,11 @@ async fn copy_leaf(
         }
         if rename {
             item.dst = unique_copy_destination(&original, false);
+            if conflict.policy() == ConflictPolicy::Ask
+                && let Some(failure) = space::check_one(item, control).await
+            {
+                return Ok(failure);
+            }
         }
         if control.is_cancelled() {
             return Ok(ItemOutcome::Cancelled);
@@ -431,7 +443,14 @@ async fn copy_file_chunked(
             },
         };
 
-        if let Err(e) = dst.write_all(&buf[..read]).await {
+        let written = dst.write_all(&buf[..read]).await;
+        #[cfg(test)]
+        let written = if control.simulate_disk_full {
+            Err(std::io::ErrorKind::StorageFull.into())
+        } else {
+            written
+        };
+        if let Err(e) = written {
             drop(dst);
             let _ = fs::remove_file(dst_path).await;
             return ItemOutcome::Failed(

@@ -7,6 +7,9 @@ use tokio::sync::Notify;
 /// rewriting the underlying file-copy algorithm.
 #[derive(Clone, Default)]
 pub struct CopyController {
+    pub(super) space_notice: Option<Arc<dyn Fn(String) + Send + Sync>>,
+    #[cfg(test)]
+    pub(super) simulate_disk_full: bool,
     pub(super) verify: bool,
     paused: Arc<AtomicBool>,
     cancelled: Arc<AtomicBool>,
@@ -22,6 +25,14 @@ impl CopyController {
 
     pub fn with_verification(mut self, verify: bool) -> Self {
         self.verify = verify;
+        self
+    }
+
+    pub fn with_space_notice(
+        mut self,
+        notice: impl Fn(String) + Send + Sync + 'static,
+    ) -> Self {
+        self.space_notice = Some(Arc::new(notice));
         self
     }
 

@@ -4,9 +4,9 @@
 
 | Alan | Güncel durum |
 | --- | --- |
-| Son tamamlanan iş | F02 · İsteğe bağlı dosya bütünlüğü denetimi ekle |
+| Son tamamlanan iş | F03 · Hedefteki boş alanı kontrol et |
 | Üzerinde çalışılan görev | Yok |
-| Sıradaki adım | **F03** · Hedefteki boş alanı kontrol et. |
+| Sıradaki adım | **P01** · Tekrarlanabilir performans ölçümü oluştur. |
 | Engel veya bekleyen karar | H05 · Gerçek ağ paylaşımında çift yönlü kopyalama testi kullanıcı isteğiyle beklemede. |
 
 Sürüm numaraları önerilen çalışma sırasını gösterir. Önce doğrulanan hataları ele al. Sonraki aşamalarda ölçümlere ve test sonuçlarına göre öncelikleri güncelle.
@@ -170,10 +170,10 @@ Bu bölümdeki maddeler kod incelemesinden geliyor. Önce ilgili ortamda davran�
   - [x] Kaynak ile yazılan dosyanın içerik özetlerini karşılaştır. Üzerine yazarken mevcut hedefi doğrulama başarıyla bitene kadar koru.
   - [x] **Kabul** — Aynı boyutta fakat içeriği farklı bir test dosyası hatalı sayılıyor. Eski hedef korunuyor ve hata F01 listesinde görünüyor.
 
-- [ ] **F03 · Hedefteki boş alanı kontrol et** · H06 ve P02 ile uyumlu çalışmalı
-  - [ ] Atlanan dosyaları, geçici kopyaları ve üzerine yazma sırasında gereken ek alanı hesaba kat. Toplam henüz bilinmiyorsa tahminin sınırını belirt.
-  - [ ] Yetersiz alanı erken bildir. Alanı ölçülemeyen paylaşımları ve işlem sırasında dolan diski ayrı ele al.
-  - [ ] **Kabul** — Yeterli, yetersiz ve bilinmeyen kapasite testleri geçiyor. Yazma sırasında disk dolarsa eski hedef korunuyor ve eksik kopya başarı sayılmıyor.
+- [x] **F03 · Hedefteki boş alanı kontrol et** · H06 ve P02 ile uyumlu çalışmalı
+  - [x] Atlanan dosyaları, geçici kopyaları ve üzerine yazma sırasında gereken ek alanı hesaba kat. Toplam henüz bilinmiyorsa tahminin sınırını belirt.
+  - [x] Yetersiz alanı erken bildir. Alanı ölçülemeyen paylaşımları ve işlem sırasında dolan diski ayrı ele al.
+  - [x] **Kabul** — Yeterli, yetersiz ve bilinmeyen kapasite testleri geçiyor. Yazma sırasında disk dolarsa eski hedef korunuyor ve eksik kopya başarı sayılmıyor.
 
 - [ ] **F04 · Kesintiden sonra kopyalamayı sürdür** · F02 ve F03 sonrasında
   - [ ] İşlem planını, tamamlanmış öğeleri ve güvenle yazılmış bölümleri kullanıcıya özel bir kayıtta sakla. İptal ile beklenmedik kapanmayı ayır.
@@ -243,6 +243,7 @@ Yeni kayıtları en üste ekle. Tarih veya commit, görev kimliği, doğrulama s
 
 | Tarih veya commit | Görev | Yapılan ve doğrulanan | Sonraki adım veya engel |
 | --- | --- | --- | --- |
+| 2026-12-28 | F03 | Windows’ta 184 test ve Clippy geçti. Tam sınır, eksik alan, ölçülemeyen paylaşım, atlama ve yazma başladıktan sonra benzetilen disk dolması sınandı. Eski hedef korundu. | P01 · Tekrarlanabilir performans ölçümü oluştur. |
 | 2026-12-28 | F02 | Windows’ta 175 test ve Clippy geçti. Aynı uzunluktaki kaynak değişimi ve geçici çıktı bozukluğu ayrı sınıflandırıldı. Eski hedef korundu, yalnızca hatalı dosya yeniden denendi. CLI’da boş ve küçük dosyalar doğrulandı. | F03 · Geçici dosya ve atlama kararlarını alan hesabına kat. |
 | 2026-12-28 | F01 | Windows’ta 198 test ve Clippy geçti. Kilit kalkınca yalnızca başarısız dosya yazıldı. Düzenlenmiş başarılı çıktı ve bilerek atlanan dosya korundu. Sonradan oluşan çakışma tekrar değerlendirildi. | F02 · Kaynak değişimini ve bozuk çıktıyı ayır. |
 | 2026-12-28 | R09 | `cargo tree` ve `cargo report future-incompatibilities` ile E0365, GPUI 0.2.2 → StackSafe 0.1.4 → proc-macro-error2 2.0.1 zincirinde doğrulandı. Uyumlu güncelleme bulunmadı. Ayrı GPUI 0.3 denemesi pencere API’sinde değişiklik gerektirdi. [Uyumluluk katmanı](compat/stacksafe-macro/src/lib.rs) aynı çağrıları üreten yayımlanmış 1.0.3 makrosunu kullanıyor. İki Windows yapısında da `--future-incompat-report` sıfır bağımlılık bildirdi. | GPUI, StackSafe 0.1’i bıraktığında yerel Cargo yamasını kaldır ve testleri tekrarla. |

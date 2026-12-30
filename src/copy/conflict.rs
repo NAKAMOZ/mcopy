@@ -62,6 +62,10 @@ pub struct ConflictResolver {
 }
 
 impl ConflictResolver {
+    pub(super) fn policy(&self) -> ConflictPolicy {
+        self.policy
+    }
+
     /// A retry must not silently reuse a previous "Replace all" decision.
     pub fn fresh_attempt(&self) -> Self {
         Self {

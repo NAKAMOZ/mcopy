@@ -138,6 +138,13 @@ and damaged output are reported separately. Links are copied as links.
 Use `mcopy photos backup --verify` or `mcopy paste backup --verify` to select
 verification from the command line and skip the initial choice.
 
+Before transferring, mcopy estimates required space per destination volume.
+Skipped branches cost nothing. A replacement needs space for the entire new
+file while the old file still exists. Pending prompts are checked after your
+choice. This estimate excludes filesystem overhead and concurrent writes.
+When a share cannot report free space, mcopy warns and continues. A full
+drive during a write is reported as a failed copy and keeps the old file.
+
 When the copy finishes cleanly the window closes itself. If any items failed it
 stays open and lists each failed source, destination and reason. Choose
 **Retry failed** after fixing the problem. mcopy rechecks conflicts and only

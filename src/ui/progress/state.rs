@@ -21,6 +21,7 @@ enum TerminalState {
 /// active elapsed timing, and the terminal markers); counters live in lock-free
 /// atomics alongside.
 struct CopyProgressShared {
+    space_notice: Option<String>,
     start: Option<tokio::sync::oneshot::Sender<bool>>,
     details: Arc<[String]>,
     current_file: String,
@@ -74,6 +75,7 @@ fn saturating_dec(counter: &AtomicUsize) {
 
 #[derive(Clone)]
 pub(crate) struct CopyProgressSnapshot {
+    space_notice: Option<String>,
     pub waiting_to_start: bool,
     pub details: Arc<[String]>,
     pub current_file: String,
@@ -113,6 +115,7 @@ impl CopyProgress {
                 skipped_bytes: AtomicU64::new(0),
                 total_bytes: AtomicU64::new(total_bytes),
                 shared: Mutex::new(CopyProgressShared {
+                    space_notice: None,
                     start: None,
                     details: Arc::default(),
                     current_file: String::new(),
@@ -281,6 +284,11 @@ impl CopyProgress {
         rx.await.unwrap_or(false)
     }
 
+    pub fn space_notice(&self, message: String) {
+        self.inner.shared.lock().unwrap().space_notice = Some(message);
+        self.inner.notify.notify_waiters();
+    }
+
     pub(super) fn start(&self, verify: bool) {
         if let Some(tx) = self.inner.shared.lock().unwrap().start.take() {
             let _ = tx.send(verify);
@@ -300,6 +308,7 @@ impl CopyProgress {
         shared.terminal_since = None;
         shared.terminal_state = None;
         shared.dominant_error = None;
+        shared.space_notice = None;
         shared.current_file.clear();
         shared.accumulated_active = Duration::ZERO;
         for count in [
@@ -383,6 +392,7 @@ impl CopyProgress {
             matches!(shared.terminal_state, Some(TerminalState::Failed(_)));
 
         CopyProgressSnapshot {
+            space_notice: shared.space_notice.clone(),
             waiting_to_start: shared.start.is_some()
                 && shared.terminal_state.is_none(),
             details: shared.details.clone(),
@@ -508,6 +518,9 @@ impl CopyProgressSnapshot {
         }
 
         if self.failed_files == 0 {
+            if !self.is_terminal() && self.space_notice.is_some() {
+                return self.space_notice.clone();
+            }
             return (self.skipped_files > 0).then(|| {
                 format!("Skipped {} existing item(s)", self.skipped_files)
             });
