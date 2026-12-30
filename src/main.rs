@@ -50,6 +50,9 @@ async fn dispatch(args: Args) -> anyhow::Result<()> {
             append,
             shell,
         }) => commands::run_copy(&paths, append, shell),
+        Some(Commands::Recover { action }) => {
+            commands::run_recovery(action, args.concurrency).await
+        },
         Some(Commands::Clear) => commands::run_clear(),
         Some(Commands::Status) => commands::run_status(),
         Some(Commands::Paste { target }) => {

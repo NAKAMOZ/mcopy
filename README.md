@@ -138,6 +138,34 @@ and damaged output are reported separately. Links are copied as links.
 Use `mcopy photos backup --verify` or `mcopy paste backup --verify` to select
 verification from the command line and skip the initial choice.
 
+### Recovering an interrupted direct copy
+
+```sh
+mcopy photos backup --resumable
+mcopy recover resume
+mcopy recover restart
+mcopy recover discard
+```
+
+Start with the first command. After an interruption, choose **one** of
+the last three commands or launch mcopy without arguments to see the
+recovery window. **Resume** checks the source, completed outputs, existing
+destination and temporary file before continuing. **Restart** removes
+the partial file and scans again using the original conflict policy.
+**Discard** removes the partial file and the record. Published files and
+created folders remain. The window's **Cancel** also clears the pending job.
+An abrupt process exit leaves the last safe checkpoint available.
+
+This opt-in mode handles one direct copy of regular files and directories
+at a time. It requires Unicode paths and a fixed conflict policy. It does
+not support links, `--stream` or clipboard Paste. It stores paths and hashes
+in per-user application data and writes a temporary sibling on the target.
+Files are copied sequentially with SHA-256 checks and a checkpoint after
+each 4 MiB of flushed data. This adds reads and synchronization overhead.
+If a consistency check fails, inspect the files before restarting.
+
+### Throughput and space
+
 Set `-j 4` to share four workers across all source scans, directory preparation
 and transfers. Automatic mode samples small-file throughput on the current
 destination. A worker can have both a source and a destination file open.
@@ -153,6 +181,8 @@ file while the old file still exists. Pending prompts are checked after your
 choice. This estimate excludes filesystem overhead and concurrent writes.
 When a share cannot report free space, mcopy warns and continues. A full
 drive during a write is reported as a failed copy and keeps the old file.
+
+### Completing a paste
 
 When the copy finishes cleanly the window closes itself. If any items failed it
 stays open and lists each failed source, destination and reason. Choose
@@ -188,13 +218,16 @@ mcopy is usable from a terminal as well as from the file manager.
 | `mcopy status` | Show what is currently copied |
 | `mcopy clear` | Forget the copied items |
 | `mcopy <src> <dst>` | Direct terminal copy with progress bars |
+| `mcopy <src> <dst> --stream` | Scan and copy in bounded batches |
+| `mcopy <src> <dst> --resumable` | Save a verified job for recovery |
+| `mcopy recover <resume\|restart\|discard>` | Act on an interrupted job |
 
 The Store build omits manual shell commands. On standalone builds, `install`
 and `uninstall` remain aliases for `shell-install` and `shell-uninstall`.
 
-Copy/paste options: `-j/--concurrency <n>` to override the worker count (for both
-`paste` and direct terminal copy), and `--no-progress` to suppress the terminal
-progress bars.
+Use `-j/--concurrency <n>` to set the worker limit and `--verify` to
+enable SHA-256 checks for Paste and direct copies. Use `--no-progress`
+to suppress terminal progress bars.
 
 Use `--on-conflict overwrite`, `--on-conflict skip` or `--on-conflict rename`
 on either copy path. The graphical paste defaults to `ask`. Direct terminal
@@ -202,7 +235,7 @@ copies keep the previous overwrite default.
 
 A successful copy exits with code `0`, including items intentionally skipped
 by the conflict policy. A refusal, cancellation or failed item returns a
-nonzero code, including with `--no-progress`. Other readable items still copy.
+nonzero code, including with `--no-progress`. Normal copies continue with other readable items. Resumable copies stop at the first error.
 A completed data transfer preserves file modification times and permissions
 where the destination supports them. Metadata warnings go to the log and do
 not change the copy exit code.
@@ -266,7 +299,9 @@ running is refused. The operating system releases the lock on process exit.
 
 ### Concurrency
 
-Default is CPU cores × 2, clamped to between 4 and 32.
+The automatic ceiling is CPU cores × 2, clamped to between 4 and 32.
+For small files mcopy measures successive batches and keeps the faster
+worker count. Use `-j` to set a fixed limit.
 
 ### Updates
 

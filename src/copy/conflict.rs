@@ -4,7 +4,17 @@ use std::time::SystemTime;
 use tokio::sync::{mpsc, oneshot};
 
 /// How to handle an item whose destination path already exists.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, clap::ValueEnum)]
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    PartialEq,
+    Eq,
+    Default,
+    clap::ValueEnum,
+    serde::Serialize,
+    serde::Deserialize,
+)]
 pub enum ConflictPolicy {
     /// Replace the existing destination file.
     #[default]

@@ -60,14 +60,14 @@ pub(super) fn available(dir: &Path) -> io::Result<(Volume, u64)> {
     Ok((PathBuf::from(OsString::from_wide(&root[..end])), bytes))
 }
 
-fn notice(control: &CopyController, text: &str) {
+pub(super) fn notice(control: &CopyController, text: &str) {
     crate::log_warn!("{text}");
     if let Some(report) = &control.space_notice {
         report(text.to_owned());
     }
 }
 
-const UNKNOWN: &str =
+pub(super) const UNKNOWN: &str =
     "Free space unavailable. Copying until the drive reports a problem.";
 
 #[derive(Default)]

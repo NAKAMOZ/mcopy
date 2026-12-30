@@ -18,6 +18,16 @@ sync may have access to that text depending on your Windows settings.
 A successful paste consumes the selection. Use `mcopy clear` to clear the
 active selection manually. Manage clipboard history separately in Windows.
 
+## Optional recovery
+
+Direct copies started with `--resumable` store source and destination paths,
+conflict policy, sizes, timestamps, SHA-256 digests, temporary file identity
+and progress in the current user's local application data. A partial file
+lives beside its destination. Completed copies, explicit cancellation and
+`mcopy recover discard` clear the recovery record and partial file. An
+interruption or error can leave both in place until you resume or discard.
+Discard before uninstalling if you want the partial output removed.
+
 ## Diagnostics and updates
 
 Local diagnostic logs may include paths and error details. The app rotates

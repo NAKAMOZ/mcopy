@@ -3,6 +3,7 @@ mod controller;
 mod directories;
 mod error;
 mod progress;
+pub mod recovery;
 mod retry;
 mod space;
 mod verified;

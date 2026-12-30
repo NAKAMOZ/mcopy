@@ -10,6 +10,13 @@ All notable user-facing changes to this project are documented in this file.
 - Choose **Copy + verify** or pass `--verify` to check SHA-256 before
   publishing a file. A mismatch leaves existing content intact.
 
+- Start a verified direct copy with `--resumable` and choose Resume,
+  Restart or Discard on the next launch.
+- Check available destination space and report incomplete estimates.
+- Use `--stream` for bounded batches and a running item count on large trees.
+- Share `-j` across source scans, folder preparation and copying. Automatic
+  mode samples small-file throughput on the current destination.
+
 ### Fixed
 
 - Repair missing file manager entries and stale executable paths on standalone

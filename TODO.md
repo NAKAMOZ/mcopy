@@ -4,10 +4,10 @@
 
 | Alan | Güncel durum |
 | --- | --- |
-| Son tamamlanan iş | P02 · Çok büyük klasörlerde bellek kullanımını sınırla |
+| Son tamamlanan iş | F04 · Kesintiden sonra kopyalamayı sürdür |
 | Üzerinde çalışılan görev | Yok |
-| Sıradaki adım | **F04** · Kesintiden sonra kopyalamayı sürdür. |
-| Engel veya bekleyen karar | H05 · Gerçek ağ paylaşımında çift yönlü kopyalama testi kullanıcı isteğiyle beklemede. |
+| Sıradaki adım | **P01 ve P03** · Test paylaşımı hazır olunca ağ ölçümlerini tamamla. Sıradaki özellik **F05**. |
+| Engel veya bekleyen karar | H05 · Gerçek ağ testi kullanıcı isteğiyle bekliyor. P01 ve P03 için bağlı test paylaşımı yok. |
 
 Sürüm numaraları önerilen çalışma sırasını gösterir. Önce doğrulanan hataları ele al. Sonraki aşamalarda ölçümlere ve test sonuçlarına göre öncelikleri güncelle.
 
@@ -160,8 +160,8 @@ Bu bölümdeki maddeler kod incelemesinden geliyor. Önce ilgili ortamda davran�
 - [ ] **P03 · Eşzamanlılığı depolama ortamına göre ayarla** · P01 sonrasında · [İşçi sayısı](src/util/path.rs) · [Dizinler](src/copy/walk.rs)
   - [x] Tarama, dizin oluşturma ve kopyalamanın toplam eşzamanlılığını ölç. Çoklu kaynaklarda aynı anda açılan dosya sayısını izle.
   - [x] Açıkça verilen `-j` sınırını tüm aşamalarda uygula. Otomatik modda farklı işçi sayılarını ve ölçümlere dayalı uyarlamayı karşılaştır.
-  - [x] **Kabul** — `-j 1` ve `-j 4` sınırları testlerle doğrulandı. Otomatik mod seçiminin SSD ve HDD sonuçlarına etkisi kayıtlı.
-  - [ ] Ağ paylaşımında sabit ve otomatik işçi sayılarını karşılaştır.
+  - [x] Beş kaynağın işçi ve dosya sayılarını sına. Sabit ve otomatik modların SSD ve HDD sonuçlarını kaydet.
+  - [ ] **Kabul** — `-j 1` ve `-j 4` sınırları testlerle doğrulandı. Otomatik mod seçiminin SSD, HDD ve ağ sonuçlarına etkisi kayıtlı.
 
 ## 1.2.0
 
@@ -177,10 +177,10 @@ Bu bölümdeki maddeler kod incelemesinden geliyor. Önce ilgili ortamda davran�
   - [x] Yetersiz alanı erken bildir. Alanı ölçülemeyen paylaşımları ve işlem sırasında dolan diski ayrı ele al.
   - [x] **Kabul** — Yeterli, yetersiz ve bilinmeyen kapasite testleri geçiyor. Yazma sırasında disk dolarsa eski hedef korunuyor ve eksik kopya başarı sayılmıyor.
 
-- [ ] **F04 · Kesintiden sonra kopyalamayı sürdür** · F02 ve F03 sonrasında
-  - [ ] İşlem planını, tamamlanmış öğeleri ve güvenle yazılmış bölümleri kullanıcıya özel bir kayıtta sakla. İptal ile beklenmedik kapanmayı ayır.
-  - [ ] Yeniden açılışta kaynağın, hedefin ve geçici dosyanın tutarlılığını kontrol et. Kullanıcıya devam etme, baştan başlama ve yarım işi temizleme seçeneklerini sun.
-  - [ ] **Kabul** — Test süreci aktarım ortasında sonlandırılıp yeniden başlatıldığında çıktı kaynağa eşit. Değişmiş dosyada körlemesine devam edilmiyor. Tamamlanan dosyalar tekrar yazılmıyor.
+- [x] **F04 · Kesintiden sonra kopyalamayı sürdür** · F02 ve F03 sonrasında
+  - [x] İşlem planını, tamamlanmış öğeleri ve güvenle yazılmış bölümleri kullanıcıya özel bir kayıtta sakla. İptal ile beklenmedik kapanmayı ayır.
+  - [x] Yeniden açılışta kaynağın, hedefin ve geçici dosyanın tutarlılığını kontrol et. Kullanıcıya devam etme, baştan başlama ve yarım işi temizleme seçeneklerini sun.
+  - [x] **Kabul** — Test süreci aktarım ortasında sonlandırılıp yeniden başlatıldığında çıktı kaynağa eşit. Değişmiş dosyada körlemesine devam edilmiyor. Tamamlanan dosyalar tekrar yazılmıyor.
 
 ## 1.3.0
 
@@ -245,6 +245,7 @@ Yeni kayıtları en üste ekle. Tarih veya commit, görev kimliği, doğrulama s
 
 | Tarih veya commit | Görev | Yapılan ve doğrulanan | Sonraki adım veya engel |
 | --- | --- | --- | --- |
+| 2026-12-30 | F04 | Alt süreç 4 MiB güvenli yazımdan sonra sonlandırıldı. İlk dosya değişmedi, ikinci dosyada kalan 128 bayt yazıldı. Kaynak, hedef ve geçici dosya değişiklikleri reddedildi. İptal, baştan başlama ve temizleme geçti. Windows’ta standart 232 ve Store 194 test, biçim ve Clippy denetimleri geçti. H05, kurulu paket ve gerçek masaüstü denemeleri yapılmadı. | F05 · Kopyalama kuyruğu ekle. |
 | 2026-12-30 | P03 | Beş eşzamanlı kaynakta -j 1 ve -j 4 sınırları doğrulandı. Açık veri dosyası tepe sayıları 2 ve 8. [SSD ve HDD kıyaslaması](docs/PERFORMANCE.md) kaydedildi. Ağ ölçümü bekliyor. | F04 · Kesintiden sonra kopyalamayı sürdür. |
 | 2026-12-30 | P02 | Windows’ta 185 test ve Clippy geçti. 128 öğelik paketlerle boş klasörler, çakışma kararları ve hata sayıları eşleşti. SSD’de küçük dosyalarda ilk tamamlanma ortancası 168 ms’den 13 ms’ye düştü. [Sonuçlar](docs/PERFORMANCE.md). | P03 · Eşzamanlılığı depolama ortamına göre ayarla. |
 | 2026-12-30 | P01 | [Ölçüm aracı](examples/measure.rs) ve [18 yerel deneme](docs/PERFORMANCE.md) hazır. SSD ve HDD ölçüldü, Clippy geçti. Ağ paylaşımı bağlı olmadığı için ağ ölçümü açık. | P02 · Çok büyük klasörlerde bellek kullanımını sınırla. |

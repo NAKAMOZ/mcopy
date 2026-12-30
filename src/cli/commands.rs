@@ -2,6 +2,7 @@ use crate::cli::Args;
 use futures::{StreamExt, stream};
 use indicatif::{MultiProgress, ProgressBar, ProgressStyle};
 use mcopy::clipboard::{self, PasteRefusal};
+use mcopy::copy::recovery::{self, Action, Recovery};
 #[cfg(not(mcopy_store))]
 use mcopy::platform::{self, ContextMenu, Platform};
 use mcopy::ui;
@@ -125,6 +126,11 @@ pub fn run_clear() -> anyhow::Result<()> {
 
 /// `mcopy status` — report what is currently copied.
 pub fn run_status() -> anyhow::Result<()> {
+    if recovery::pending() {
+        outln!(
+            "A resumable job exists. Use mcopy recover resume, restart or discard."
+        );
+    }
     let state = clipboard::current_state();
     if state.is_empty() {
         outln!("Nothing is copied.");
@@ -430,6 +436,12 @@ fn report_paste_error(message: &str) -> anyhow::Result<()> {
 /// the legacy `mcopy <src> <dst>` terminal copy.
 pub async fn dispatch_default(args: Args) -> anyhow::Result<()> {
     if args.src.is_none() && args.dst.is_none() {
+        if recovery::pending() {
+            if let Ok(job) = Recovery::open() {
+                ui::show_recovery(job)?;
+            }
+            return Ok(());
+        }
         run_bare_launch().await;
         return Ok(());
     }
@@ -495,6 +507,26 @@ async fn run_bare_launch() {
     );
 }
 
+fn recovery_progress() -> mcopy::ProgressCallback {
+    Box::new(|u| {
+        if u.phase == ProgressPhase::Started {
+            outln!("Copying {} from byte {}", u.file_name, u.file_bytes);
+        }
+    })
+}
+pub async fn run_recovery(
+    action: Action,
+    jobs: Option<usize>,
+) -> anyhow::Result<()> {
+    let job = Recovery::open()?;
+    outln!("{}", job.description()?);
+    let control = CopyController::new()
+        .with_workers(jobs)
+        .with_space_notice(|message| errln!("{message}"));
+    job.recover(action, &control, Some(recovery_progress()))
+        .await
+}
+
 /// Legacy CLI copy with `indicatif` terminal progress bars.
 async fn run_legacy(args: Args) -> anyhow::Result<()> {
     let policy = args.on_conflict.unwrap_or_default();
@@ -532,6 +564,13 @@ async fn run_legacy(args: Args) -> anyhow::Result<()> {
     validate_destination(&dst, std::slice::from_ref(&src))?;
 
     let concurrency = calculate_concurrency(args.concurrency);
+    if args.resumable {
+        let job = Recovery::open()?;
+        let callback = (!args.no_progress).then(recovery_progress);
+        job.start(&src, &dst, policy, &control, callback).await?;
+        outln!("Copy completed.");
+        return Ok(());
+    }
     if args.stream {
         outln!(
             "Scanning while copying. Total unknown. Free space checked per batch."

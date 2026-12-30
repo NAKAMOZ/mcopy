@@ -31,6 +31,10 @@ pub struct Args {
     #[arg(long)]
     pub stream: bool,
 
+    /// Checkpoint a verified direct copy for recovery after an interruption
+    #[arg(long, conflicts_with = "stream")]
+    pub resumable: bool,
+
     /// Disable the terminal progress bars
     #[arg(long)]
     pub no_progress: bool,
@@ -78,6 +82,12 @@ pub enum Commands {
     Paste {
         /// Target folder
         target: PathBuf,
+    },
+
+    /// Continue, restart or discard a checkpointed direct copy
+    Recover {
+        #[arg(value_enum)]
+        action: mcopy::copy::recovery::Action,
     },
 
     /// Clear the clipboard payload

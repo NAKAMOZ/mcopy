@@ -10,7 +10,7 @@ use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
 };
 
-async fn digest(
+pub(super) async fn digest(
     path: &Path,
     control: &CopyController,
     buf: &mut [u8],

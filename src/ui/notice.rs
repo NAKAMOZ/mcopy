@@ -14,7 +14,12 @@ use crate::ui::assets::register_fonts;
 use crate::ui::shutdown::{self, quit_when_last_window_closes};
 use crate::ui::theme::{ButtonTone, Palette};
 use crate::ui::widgets::{action_button, logo_mark};
+use crate::{
+    CopyController,
+    copy::recovery::{Action, Recovery},
+};
 use gpui::*;
+use std::sync::Arc;
 
 const NOTICE_WIDTH: f32 = 380.0;
 const NOTICE_HEIGHT: f32 = 150.0;
@@ -24,9 +29,40 @@ struct NoticeWindow {
     title: SharedString,
     message: SharedString,
     appearance_observer: Option<Subscription>,
+    job: Option<Arc<Recovery>>,
+    runtime: Option<tokio::runtime::Handle>,
+    active: Option<CopyController>,
 }
 
 impl NoticeWindow {
+    fn recover(&mut self, action: Action, cx: &mut Context<Self>) {
+        let Some(job) = self.job.take() else { return };
+        let control = CopyController::new();
+        self.active = Some(control.clone());
+        self.message = "Checking files and applying your choice…".into();
+        cx.notify();
+        let task =
+            self.runtime.as_ref().unwrap().spawn(async move {
+                job.recover(action, &control, None).await
+            });
+        cx.spawn(async move |view, cx| {
+            let result = task.await;
+            let _ = view.update(cx, |view, cx| {
+                view.active = None;
+                view.message = match result {
+                    Ok(Ok(())) => match action {
+                        Action::Discard => "Partial copy discarded.",
+                        _ => "Copy completed.",
+                    }
+                    .into(),
+                    Ok(Err(e)) => e.to_string().into(),
+                    Err(e) => e.to_string().into(),
+                };
+                cx.notify();
+            });
+        })
+        .detach();
+    }
     fn ensure_appearance_observer(&mut self, window: &mut Window) {
         if self.appearance_observer.is_some() {
             return;
@@ -50,10 +86,58 @@ impl Render for NoticeWindow {
             shutdown::close(window);
         });
 
+        let height = if self.runtime.is_some() {
+            244.
+        } else {
+            NOTICE_HEIGHT
+        };
+        let actions = if self.job.is_some() {
+            div().flex().gap_2().children(
+                [
+                    ("discard", "Discard", Action::Discard),
+                    ("restart", "Restart", Action::Restart),
+                    ("resume", "Resume", Action::Resume),
+                ]
+                .map(|(id, label, action)| {
+                    action_button(
+                        id,
+                        label,
+                        if matches!(action, Action::Resume) {
+                            ButtonTone::Primary
+                        } else {
+                            ButtonTone::Outline
+                        },
+                        false,
+                        &palette,
+                        cx.listener(move |view, _: &ClickEvent, _, cx| {
+                            view.recover(action, cx)
+                        }),
+                    )
+                }),
+            )
+        } else if let Some(control) = self.active.clone() {
+            div().child(action_button(
+                "cancel",
+                "Cancel",
+                ButtonTone::Outline,
+                false,
+                &palette,
+                move |_, _, _| control.cancel(),
+            ))
+        } else {
+            div().child(action_button(
+                "dismiss-notice",
+                "OK",
+                ButtonTone::Primary,
+                false,
+                &palette,
+                dismiss,
+            ))
+        };
         div()
             .relative()
             .w(px(NOTICE_WIDTH))
-            .h(px(NOTICE_HEIGHT))
+            .h(px(height))
             .bg(rgb(palette.card_bg))
             .rounded(px(12.))
             .font_family("Inter")
@@ -63,7 +147,7 @@ impl Render for NoticeWindow {
                     .left(px(0.))
                     .top(px(0.))
                     .w_full()
-                    .h(px(NOTICE_HEIGHT - 52.))
+                    .h(px(height - 52.))
                     .window_control_area(WindowControlArea::Drag),
             )
             .child(
@@ -99,14 +183,7 @@ impl Render for NoticeWindow {
                     .absolute()
                     .right(px(SIDE_PADDING))
                     .bottom(px(SIDE_PADDING))
-                    .child(action_button(
-                        "dismiss-notice",
-                        "OK",
-                        ButtonTone::Primary,
-                        false,
-                        &palette,
-                        dismiss,
-                    )),
+                    .child(actions),
             )
     }
 }
@@ -133,6 +210,18 @@ pub(crate) fn notice_window_options(bounds: Bounds<Pixels>) -> WindowOptions {
 
 /// Show `message` and block until the user dismisses it.
 pub fn show_notice_window(title: &str, message: &str) {
+    show(title, message, None)
+}
+
+pub fn show_recovery(job: Recovery) -> anyhow::Result<()> {
+    let message = job.description()?;
+    show("Interrupted copy", &message, Some(Arc::new(job)));
+    Ok(())
+}
+
+fn show(title: &str, message: &str, job: Option<Arc<Recovery>>) {
+    let runtime = job.as_ref().map(|_| tokio::runtime::Handle::current());
+    let height = if job.is_some() { 244. } else { NOTICE_HEIGHT };
     let title: SharedString = title.to_string().into();
     let message: SharedString = message.to_string().into();
 
@@ -140,11 +229,8 @@ pub fn show_notice_window(title: &str, message: &str) {
         register_fonts(cx);
         quit_when_last_window_closes(cx);
 
-        let bounds = Bounds::centered(
-            None,
-            size(px(NOTICE_WIDTH), px(NOTICE_HEIGHT)),
-            cx,
-        );
+        let bounds =
+            Bounds::centered(None, size(px(NOTICE_WIDTH), px(height)), cx);
 
         let opened = cx.open_window(notice_window_options(bounds), {
             let title = title.clone();
@@ -154,6 +240,9 @@ pub fn show_notice_window(title: &str, message: &str) {
                     title: title.clone(),
                     message: message.clone(),
                     appearance_observer: None,
+                    job: job.clone(),
+                    runtime: runtime.clone(),
+                    active: None,
                 })
             }
         });
