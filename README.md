@@ -138,6 +138,10 @@ and damaged output are reported separately. Links are copied as links.
 Use `mcopy photos backup --verify` or `mcopy paste backup --verify` to select
 verification from the command line and skip the initial choice.
 
+Set `-j 4` to share four workers across all source scans, directory preparation
+and transfers. Automatic mode samples small-file throughput on the current
+destination. A worker can have both a source and a destination file open.
+
 Use `mcopy photos backup --stream` for a large tree. Direct copies in this
 mode scan up to 128 entries at a time, display a running count and check
 free space per batch. The remaining total is unknown. Earlier batches may

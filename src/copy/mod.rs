@@ -7,6 +7,8 @@ mod retry;
 mod space;
 mod verified;
 mod walk;
+mod workers;
+pub use workers::Peaks;
 
 pub use conflict::{
     ConflictAction, ConflictDecision, ConflictInfo, ConflictPolicy,
@@ -189,6 +191,7 @@ pub async fn copy_streaming(
 struct Batch {
     plan: directories::DirectoryPlan,
     processed: AtomicUsize,
+    tuning: workers::Tuning,
 }
 impl Batch {
     async fn run(
@@ -225,7 +228,11 @@ impl Batch {
         })
         .await?;
         self.plan = plan;
-        stream::iter(work.into_iter().map(|(mut item, blocked)| {
+        let adaptive = control.workers.adaptive
+            && work
+                .iter()
+                .all(|(i, b)| b.is_none() && i.size < CHUNKED_COPY_THRESHOLD);
+        let mut tasks = work.into_iter().map(|(mut item, blocked)| {
             let control = control.clone();
             let conflict = conflict.clone();
 
@@ -275,6 +282,8 @@ impl Batch {
                 let outcome = match blocked {
                     Some(outcome) => outcome,
                     None => {
+                        let _slot =
+                            control.workers.enter(workers::Stage::Copy).await;
                         copy_item(&mut item, &control, &conflict, &on_chunk)
                             .await
                     },
@@ -312,23 +321,47 @@ impl Batch {
                 }
                 Some((phase, failure))
             }
-        }))
-        .buffer_unordered(concurrency.max(1))
-        .for_each(|phase| {
-            match phase {
-                Some((ProgressPhase::Finished, _)) => summary.copied += 1,
-                Some((ProgressPhase::Skipped, _)) => summary.skipped += 1,
-                Some((ProgressPhase::Failed, Some(failure))) => {
-                    summary.failed += 1;
-                    summary.failures.push(failure);
-                },
-                None => summary.cancelled += 1,
-                _ => unreachable!("only terminal phases reach the summary"),
-            }
-            std::future::ready(())
-        })
-        .await;
+        });
+        while tasks.len() > 0 {
+            let width = if adaptive {
+                self.tuning.width(concurrency.max(1))
+            } else {
+                concurrency.max(1)
+            };
+            let count = if adaptive {
+                tasks.len().min(128)
+            } else {
+                tasks.len()
+            };
+            let start = std::time::Instant::now();
+            let before = summary.copied;
+            stream::iter(tasks.by_ref().take(count))
+                .buffer_unordered(width)
+                .for_each(|phase| {
+                    match phase {
+                        Some((ProgressPhase::Finished, _)) => {
+                            summary.copied += 1
+                        },
+                        Some((ProgressPhase::Skipped, _)) => {
+                            summary.skipped += 1
+                        },
+                        Some((ProgressPhase::Failed, Some(failure))) => {
+                            summary.failed += 1;
+                            summary.failures.push(failure);
+                        },
+                        None => summary.cancelled += 1,
+                        _ => unreachable!(
+                            "only terminal phases reach the summary"
+                        ),
+                    }
+                    std::future::ready(())
+                })
+                .await;
 
+            if adaptive && count == 128 && summary.copied - before == count {
+                self.tuning.observe(width, start.elapsed());
+            }
+        }
         summary.was_cancelled = control.is_cancelled();
         Ok(summary)
     }
@@ -464,9 +497,12 @@ async fn write_new(
         // One blocking task for a small file, including metadata and cleanup.
         let src = item.src.clone();
         let dst = dst_path.to_owned();
+        let workers = control.workers.clone();
         return tokio::task::spawn_blocking(move || {
             let mut input = std::fs::File::open(src)?;
+            let _input = workers.opened();
             let mut output = std::fs::File::create_new(&dst)?;
+            let _output = workers.opened();
             match std::io::copy(&mut input, &mut output) {
                 Ok(bytes) => {
                     preserve_metadata(&output, input.metadata(), &dst);
@@ -482,12 +518,14 @@ async fn write_new(
         .await?;
     }
     let mut src = fs::File::open(&item.src).await?;
+    let _input = control.workers.opened();
     let src_meta = src.metadata().await;
     let dst = fs::OpenOptions::new()
         .write(true)
         .create_new(true)
         .open(dst_path)
         .await?;
+    let _output = control.workers.opened();
     Ok(
         copy_file_chunked(&mut src, dst, src_meta, dst_path, control, on_chunk)
             .await,

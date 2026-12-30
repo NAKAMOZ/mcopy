@@ -16,6 +16,7 @@ async fn digest(
     buf: &mut [u8],
 ) -> io::Result<Option<[u8; 32]>> {
     let mut input = fs::File::open(path).await?;
+    let _input = control.workers.opened();
     let mut hash = Sha256::new();
     while control.wait_until_resumed().await {
         let n = input.read(buf).await?;
@@ -38,11 +39,14 @@ pub(super) async fn copy(
     overwrite: bool,
 ) -> io::Result<ItemOutcome> {
     let mut input = fs::File::open(&item.src).await?;
+    let input_slot = control.workers.opened();
     let before = input.metadata().await?;
     let dir = item.dst.parent().unwrap_or(Path::new("."));
     let temp = tempfile::Builder::new()
         .prefix(".mcopy-")
         .tempfile_in(dir)?;
+    let _stage = control.workers.opened();
+    let output_slot = control.workers.opened();
     let mut output = fs::File::from_std(temp.as_file().try_clone()?);
     let mut buf = vec![0; COPY_BUFFER_SIZE];
     let mut hash = Sha256::new();
@@ -66,6 +70,8 @@ pub(super) async fn copy(
     output.flush().await?;
     drop(output);
     drop(input);
+    drop(input_slot);
+    drop(output_slot);
     let expected: [u8; 32] = hash.finalize().into();
     let Some(source) = digest(&item.src, control, &mut buf).await? else {
         return Ok(ItemOutcome::Cancelled);

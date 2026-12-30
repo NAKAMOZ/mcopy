@@ -9,7 +9,7 @@ use mcopy::ui;
 use mcopy::update;
 use mcopy::{
     ConflictPolicy, ConflictResolver, CopyController, CopyItem, CopySummary,
-    ProgressPhase, ProgressUpdate, calculate_concurrency, collect_files,
+    ProgressPhase, ProgressUpdate, calculate_concurrency,
     copy_files_with_options, decode_file_uri, errln, log_error, log_info,
     normalize_path, outln, repair_shell_argument,
 };
@@ -177,7 +177,7 @@ pub async fn run_paste(
     // directory trees give instant visual feedback instead of appearing silent
     // while scanning.
     let progress = ui::CopyProgress::preparing();
-    let controller = CopyController::new();
+    let controller = CopyController::new().with_workers(concurrency_override);
     let progress_clone = progress.clone();
     let controller_clone = controller.clone();
     let concurrency = calculate_concurrency(concurrency_override);
@@ -505,6 +505,7 @@ async fn run_legacy(args: Args) -> anyhow::Result<()> {
     }
     let resolver = ConflictResolver::new(policy);
     let control = CopyController::new()
+        .with_workers(args.concurrency)
         .with_verification(args.verify)
         .with_space_notice(|message| errln!("{message}"));
     let mut src = args
@@ -563,7 +564,7 @@ async fn run_legacy(args: Args) -> anyhow::Result<()> {
     }
 
     // Collect files, directories, and symlinks.
-    let files = collect_files(&src, &dst).await?;
+    let files = mcopy::collect_files_with_control(&src, &dst, &control).await?;
     outln!("Total items: {}", files.len());
 
     outln!("Concurrency: {}", concurrency);

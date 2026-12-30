@@ -78,6 +78,10 @@ impl DirectoryPlan {
                         if !control.wait_until_resumed().await {
                             return None;
                         }
+                        let _slot = control
+                            .workers
+                            .enter(super::workers::Stage::Directory)
+                            .await;
                         let branch = prepare_one(
                             &item.src, &dst, control, resolver, items, is_root,
                         )

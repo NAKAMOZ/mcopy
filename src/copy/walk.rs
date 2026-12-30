@@ -118,6 +118,7 @@ pub async fn collect_files_with_control(
     if control.is_cancelled() {
         return Ok(Vec::new());
     }
+    let slot = control.workers.enter(super::workers::Stage::Scan).await;
     let metadata = fs::symlink_metadata(src_root).await?;
 
     if control.is_cancelled() {
@@ -128,6 +129,7 @@ pub async fn collect_files_with_control(
     else {
         return Ok(Vec::new());
     };
+    drop(slot);
     collect_at(src_root, dst_path, metadata, control).await
 }
 
@@ -164,6 +166,7 @@ pub(super) async fn collect_at(
         return Ok(Vec::new());
     }
     if metadata.file_type().is_symlink() {
+        let _slot = control.workers.enter(super::workers::Stage::Scan).await;
         let target = fs::read_link(src_root).await?;
         if control.is_cancelled() {
             return Ok(Vec::new());
@@ -201,7 +204,7 @@ pub(super) async fn collect_at(
     let initial_dst = dst_path;
 
     // Bound the fan-out to keep open file descriptors in check on huge trees.
-    let concurrency = calculate_concurrency(None);
+    let concurrency = control.workers.limit;
     let mut current_level: Vec<(PathBuf, PathBuf)> =
         vec![(src_root.to_path_buf(), initial_dst)];
 
@@ -307,6 +310,7 @@ async fn read_dir_contents(
     dst: PathBuf,
     control: &CopyController,
 ) -> DirContents {
+    let _slot = control.workers.enter(super::workers::Stage::Scan).await;
     let mut items = Vec::new();
     let mut subdirs = Vec::new();
     if control.is_cancelled() {
@@ -451,6 +455,7 @@ impl Scanner {
         &mut self,
         control: &CopyController,
     ) -> Option<CopyItem> {
+        let _slot = control.workers.enter(super::workers::Stage::Scan).await;
         while control.wait_until_resumed().await {
             let item = if let Some(root) = self.first.take() {
                 root

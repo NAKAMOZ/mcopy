@@ -120,7 +120,8 @@ async fn main() -> Result<()> {
     for cancel in [false, true] {
         let dst = tree.path().join(if cancel { "cancel" } else { "full" });
         fs::create_dir(&dst)?;
-        let control = CopyController::new();
+        let control = CopyController::new().with_workers(args.jobs);
+        let metrics = control.clone();
         let stop = control.clone();
         let first = Arc::new(OnceLock::new());
         let mark = first.clone();
@@ -162,6 +163,7 @@ async fn main() -> Result<()> {
             println!("{results},{:.3}", (end - stamp).as_secs_f64() * 1000.);
         } else {
             summary.ensure_success()?;
+            eprintln!("{:?}", metrics.peaks());
             results = format!(
                 "{:?},{jobs},{bytes},{:.3},{},{:.3}",
                 args.shape,

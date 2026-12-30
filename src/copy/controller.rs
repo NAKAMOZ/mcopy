@@ -5,8 +5,9 @@ use tokio::sync::Notify;
 ///
 /// This lets the app pause new work or cancel the remaining queue without
 /// rewriting the underlying file-copy algorithm.
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub struct CopyController {
+    pub(super) workers: Arc<super::workers::Workers>,
     pub(super) space_notice: Option<Arc<dyn Fn(String) + Send + Sync>>,
     #[cfg(test)]
     pub(super) simulate_disk_full: bool,
@@ -18,7 +19,31 @@ pub struct CopyController {
     notify: Arc<Notify>,
 }
 
+impl Default for CopyController {
+    fn default() -> Self {
+        Self {
+            workers: super::workers::Workers::new(Some(
+                crate::calculate_concurrency(None),
+            )),
+            #[cfg(test)]
+            simulate_disk_full: false,
+            space_notice: None,
+            verify: false,
+            paused: Arc::default(),
+            cancelled: Arc::default(),
+            notify: Arc::default(),
+        }
+    }
+}
 impl CopyController {
+    /// Configure once before cloning the controller for multiple roots.
+    pub fn with_workers(mut self, jobs: Option<usize>) -> Self {
+        self.workers = super::workers::Workers::new(jobs);
+        self
+    }
+    pub fn peaks(&self) -> super::Peaks {
+        self.workers.peaks()
+    }
     pub fn new() -> Self {
         Self::default()
     }
