@@ -89,6 +89,19 @@ try {
         $stream = $archive.GetEntry('AppxManifest.xml').Open()
         $packed = [xml]::new()
         try { $packed.Load($stream) } finally { $stream.Dispose() }
+
+        # English is built in. Match regional catalogs (zh-TW) before
+        # falling back to the base code (zh-CN uses zh, pt-BR uses pt).
+        $catalogs = @('en') + @(Get-ChildItem -LiteralPath "$root\locales" -Filter '*.json' -File |
+            Select-Object -ExpandProperty BaseName)
+        $languages = @($packed.Package.Resources.Resource | ForEach-Object { $_.Language })
+        $declared = @(foreach ($tag in $languages) {
+            if ($catalogs -contains $tag) { $tag } else { $tag.Split('-')[0] }
+        })
+        if ($languages[0] -ne 'en-US' -or (Compare-Object $catalogs $declared)) {
+            throw "Store languages must start with en-US and match the app catalogs. Found: $($languages -join ', ')"
+        }
+
         if ($archive.GetEntry('AppxSignature.p7x') -or
             $packed.GetElementsByTagName('uap10:AllowExternalContent').Count -or
             $packed.GetElementsByTagName('com:Class').Count -ne 3 -or

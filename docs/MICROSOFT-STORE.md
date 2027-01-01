@@ -25,6 +25,13 @@ This package is unsigned for Store submission. Microsoft signs it after
 certification. Keep local certificates, Inno Setup and the separate sparse
 package out of this process.
 
+The Store reads the supported languages from the packaged manifest. Keep
+`en-US` first in `packaging/windows/store/AppxManifest.xml` and add one
+resource language per translation in `locales/`. Packaging checks the result.
+Store listing translations are separate. Import the UTF-8 CSV with one
+column per locale via **Store listings → Import listings → Import .csv**
+when reusing existing Partner Center image URLs.
+
 The script checks the package family and SID against the reserved identity,
 builds the Store executable and Explorer DLL, activates the COM classes in
 a test host and uses MakeAppx validation. It also checks the archive for the
