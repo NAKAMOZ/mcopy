@@ -6,12 +6,12 @@
 //! silently.
 
 use crate::copy::{ConflictAction, ConflictDecision, ConflictRequest};
+use crate::i18n::format_timestamp;
 use crate::ui::progress::format_bytes;
 use crate::ui::shutdown;
 use crate::ui::theme::{ButtonTone, Palette};
 use crate::ui::widgets::{action_button, drag_region, logo_mark};
 use gpui::*;
-use std::time::{SystemTime, UNIX_EPOCH};
 use tokio::sync::oneshot;
 
 const CONFLICT_WIDTH: f32 = 540.0;
@@ -85,20 +85,31 @@ impl Render for ConflictWindow {
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_else(|| self.request_info.dst.display().to_string());
-        let parent_dir = self
-            .request_info
-            .dst
-            .parent()
-            .map(|p| p.display().to_string())
-            .unwrap_or_default();
+        let conflict = if self.request_info.type_mismatch {
+            crate::i18n::t("File and folder conflict")
+        } else {
+            crate::i18n::t("File already exists")
+        };
+        let source = crate::tf!(
+            "Source · {}",
+            "Kaynak · {}",
+            self.request_info.src.display()
+        );
+        let destination = crate::tf!(
+            "Destination · {}",
+            "Hedef · {}",
+            self.request_info.dst.display()
+        );
 
-        let src_line = format!(
+        let src_line = crate::tf!(
             "Source   {} · {}",
+            "Kaynak   {} · {}",
             format_bytes(self.request_info.src_size),
             format_timestamp(self.request_info.src_modified)
         );
-        let dst_line = format!(
+        let dst_line = crate::tf!(
             "Existing   {} · {}",
+            "Mevcut   {} · {}",
             format_bytes(self.request_info.dst_size),
             format_timestamp(self.request_info.dst_modified)
         );
@@ -157,43 +168,34 @@ impl Render for ConflictWindow {
                             .child(logo_mark(18., 27., palette.logo_ink))
                             .child(
                                 div()
-                                    .flex()
-                                    .flex_col()
+                                    .flex_1()
                                     .min_w_0()
                                     .child(
                                         div()
                                             .text_sm()
+                                            .truncate()
                                             .font_weight(FontWeight::BOLD)
                                             .text_color(rgb(palette.title_text))
-                                            .child(
-                                                if self
-                                                    .request_info
-                                                    .type_mismatch
-                                                {
-                                                    "File and folder conflict"
-                                                } else {
-                                                    "File already exists"
-                                                },
+                                            .child(format!(
+                                                "{conflict} · {file_name}"
+                                            )),
+                                    )
+                                    .child(
+                                        div()
+                                            .id("conflict-paths")
+                                            .overflow_scroll()
+                                            .h(px(40.))
+                                            .text_xs()
+                                            .text_color(rgb(palette.muted_text))
+                                            .children(
+                                                [source, destination].map(
+                                                    |line| {
+                                                        div()
+                                                            .whitespace_nowrap()
+                                                            .child(line)
+                                                    },
+                                                ),
                                             ),
-                                    )
-                                    .child(
-                                        div()
-                                            .text_xs()
-                                            .truncate()
-                                            .text_color(rgb(palette.muted_text))
-                                            .child(format!(
-                                                "From {}",
-                                                self.request_info.src.display()
-                                            )),
-                                    )
-                                    .child(
-                                        div()
-                                            .text_xs()
-                                            .truncate()
-                                            .text_color(rgb(palette.muted_text))
-                                            .child(format!(
-                                                "{file_name} in {parent_dir}"
-                                            )),
                                     ),
                             ),
                     )
@@ -247,7 +249,9 @@ impl Render for ConflictWindow {
                         div()
                             .text_xs()
                             .text_color(rgb(palette.muted_text))
-                            .child("Apply to all remaining conflicts"),
+                            .child(crate::i18n::t(
+                                "Apply to all remaining conflicts",
+                            )),
                     ),
             )
             .child(
@@ -288,7 +292,7 @@ pub(crate) fn conflict_window_options(bounds: Bounds<Pixels>) -> WindowOptions {
     WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
         titlebar: Some(TitlebarOptions {
-            title: Some("mcopy - File Conflict".into()),
+            title: Some(crate::i18n::t("mcopy - File Conflict").into()),
             appears_transparent: true,
             ..Default::default()
         }),
@@ -319,40 +323,11 @@ pub(crate) async fn open_conflict_window(
     Ok((handle, closed))
 }
 
-fn format_timestamp(time: Option<SystemTime>) -> String {
-    let Some(time) = time else {
-        return "unknown time".to_string();
-    };
-    let Ok(duration) = time.duration_since(UNIX_EPOCH) else {
-        return "unknown time".to_string();
-    };
-    let secs = duration.as_secs() as i64;
-    let days = secs.div_euclid(86_400);
-    let tod = secs.rem_euclid(86_400);
-    let hour = tod / 3600;
-    let minute = (tod % 3600) / 60;
-    let (year, month, day) = civil_from_days(days);
-    format!("{year:04}-{month:02}-{day:02} {hour:02}:{minute:02} UTC")
-}
-
-/// Howard Hinnant's civil-from-days algorithm (Euclidean proleptic Gregorian).
-fn civil_from_days(z: i64) -> (i64, i64, i64) {
-    let z = z + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z - era * 146_097;
-    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
-    let y = yoe + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = doy - (153 * mp + 2) / 5 + 1;
-    let m = mp + if mp < 10 { 3 } else { -9 };
-    (y + i64::from(m <= 2), m, d)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use core::prelude::v1::test;
+    use std::time::UNIX_EPOCH;
 
     #[test]
     fn conflict_window_is_normal_and_titled() {

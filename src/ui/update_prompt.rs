@@ -15,7 +15,7 @@ use gpui::*;
 use std::sync::{Arc, Mutex};
 
 const WIDTH: f32 = 400.0;
-const HEIGHT: f32 = 170.0;
+const HEIGHT: f32 = 202.0;
 const SIDE_PADDING: f32 = 20.0;
 
 /// Where the prompt is in its one-way sequence.
@@ -64,17 +64,15 @@ impl UpdatePrompt {
         match phase {
             Phase::Asking => match self.info.style {
                 UpdateStyle::Automatic => {
-                    "Download and install it now? mcopy verifies the download \
-                     before running it."
+                    crate::i18n::t("Download and install it now? mcopy verifies the download before running it.")
                         .into()
                 },
                 UpdateStyle::Manual => {
-                    "This install has to be updated by hand. Open the releases \
-                     page to download it."
+                    crate::i18n::t("This install has to be updated by hand. Open the releases page to download it.")
                         .into()
                 },
             },
-            Phase::Working => "Downloading and verifying…".into(),
+            Phase::Working => crate::i18n::t("Downloading and verifying…").into(),
             Phase::Done(message) | Phase::Failed(message) => message.clone(),
         }
     }
@@ -134,10 +132,15 @@ impl Render for UpdatePrompt {
         self.ensure_appearance_observer(window);
         let palette = Palette::for_appearance(window.appearance());
 
-        let title: SharedString =
-            format!("mcopy {} is available", self.info.version).into();
+        let title: SharedString = crate::tf!(
+            "mcopy {} is available",
+            "mcopy {} yayımlandı",
+            self.info.version
+        )
+        .into();
         let subtitle: SharedString =
-            format!("You have {}.", self.info.current).into();
+            crate::tf!("You have {}.", "Kurulu sürüm {}.", self.info.current)
+                .into();
         let phase = self.phase();
         let detail = self.detail(&phase);
 
@@ -217,6 +220,9 @@ impl Render for UpdatePrompt {
                     .absolute()
                     .left(px(SIDE_PADDING))
                     .top(px(78.))
+                    .id("update-detail")
+                    .h(px(66.))
+                    .overflow_scroll()
                     .w(px(WIDTH - SIDE_PADDING * 2.))
                     .text_size(px(12.))
                     .line_height(px(17.))

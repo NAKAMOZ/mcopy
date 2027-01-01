@@ -137,7 +137,7 @@ impl ClipboardState {
 /// this resolves to `$XDG_RUNTIME_DIR` (already 0700 and per-user); elsewhere to
 /// a per-user local data directory, and only as a last resort the temp dir.
 pub struct ClipboardStore {
-    dir: PathBuf,
+    pub(super) dir: PathBuf,
 }
 
 impl Default for ClipboardStore {
@@ -340,7 +340,9 @@ impl ClipboardStore {
         let items = items.to_vec();
 
         if items.is_empty() {
-            anyhow::bail!("No valid file paths were found to copy");
+            anyhow::bail!(crate::i18n::t(
+                "No valid file paths were found to copy"
+            ));
         }
 
         let record = PayloadRecord {
@@ -380,7 +382,10 @@ impl ClipboardStore {
 
         if let Err(error) = renamed {
             let _ = std::fs::remove_file(&staging_path);
-            anyhow::bail!("could not commit the clipboard payload: {error}");
+            anyhow::bail!(crate::tf!(
+                "could not commit the clipboard payload: {error}",
+                "pano seçimi kaydedilemedi: {error}"
+            ));
         }
 
         Ok(())
@@ -401,9 +406,10 @@ impl ClipboardStore {
         match std::fs::remove_file(self.payload_path()) {
             Ok(()) => log_debug!("cleared the clipboard payload"),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {},
-            Err(error) => anyhow::bail!(
-                "could not clear the clipboard selection: {error}"
-            ),
+            Err(error) => anyhow::bail!(crate::tf!(
+                "could not clear the clipboard selection: {error}",
+                "pano seçimi temizlenemedi: {error}"
+            )),
         }
         Ok(())
     }
@@ -454,7 +460,9 @@ impl ClipboardStore {
             Err(error) => return Err(error.into()),
         };
         let mut record = PayloadRecord::parse(&raw).ok_or_else(|| {
-            anyhow::anyhow!("could not read the clipboard selection")
+            anyhow::anyhow!(crate::i18n::t(
+                "could not read the clipboard selection"
+            ))
         })?;
         if Some(record.session) != pasted.session() {
             log_info!("a newer copy replaced the pasted session; keeping it");
@@ -500,9 +508,9 @@ impl ClipboardStore {
             }
             std::thread::sleep(STATE_LOCK_RETRY_DELAY);
         }
-        anyhow::bail!(
+        anyhow::bail!(crate::i18n::t(
             "timed out waiting for another mcopy process to finish updating the clipboard state"
-        )
+        ))
     }
 
     /// Take the single-flight paste lock.

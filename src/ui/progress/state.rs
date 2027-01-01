@@ -1,3 +1,4 @@
+use crate::clipboard::{QueueMove, QueuePosition};
 use crate::copy::CopyErrorKind;
 use crate::ui::theme::AUTO_CLOSE_DELAY;
 use crate::{CopyController, CopySummary, ProgressPhase, ProgressUpdate};
@@ -21,6 +22,8 @@ enum TerminalState {
 /// active elapsed timing, and the terminal markers); counters live in lock-free
 /// atomics alongside.
 struct CopyProgressShared {
+    queued: Option<(QueuePosition, String)>,
+    movement: Option<QueueMove>,
     space_notice: Option<String>,
     start: Option<tokio::sync::oneshot::Sender<bool>>,
     details: Arc<[String]>,
@@ -75,6 +78,7 @@ fn saturating_dec(counter: &AtomicUsize) {
 
 #[derive(Clone)]
 pub(crate) struct CopyProgressSnapshot {
+    pub queued: Option<(QueuePosition, String)>,
     space_notice: Option<String>,
     pub waiting_to_start: bool,
     pub details: Arc<[String]>,
@@ -115,6 +119,8 @@ impl CopyProgress {
                 skipped_bytes: AtomicU64::new(0),
                 total_bytes: AtomicU64::new(total_bytes),
                 shared: Mutex::new(CopyProgressShared {
+                    queued: None,
+                    movement: None,
                     space_notice: None,
                     start: None,
                     details: Arc::default(),
@@ -128,6 +134,22 @@ impl CopyProgress {
                 notify: Notify::new(),
             }),
         }
+    }
+
+    pub fn set_queue(&self, queued: Option<(QueuePosition, String)>) {
+        let mut shared = self.inner.shared.lock().unwrap();
+        if shared.queued != queued {
+            shared.queued = queued;
+            self.inner.notify.notify_waiters();
+        }
+    }
+
+    pub fn take_move(&self) -> Option<QueueMove> {
+        self.inner.shared.lock().unwrap().movement.take()
+    }
+
+    pub(super) fn move_in_queue(&self, movement: QueueMove) {
+        self.inner.shared.lock().unwrap().movement = Some(movement);
     }
 
     /// Populate totals once directory discovery finishes and start the active
@@ -392,6 +414,7 @@ impl CopyProgress {
             matches!(shared.terminal_state, Some(TerminalState::Failed(_)));
 
         CopyProgressSnapshot {
+            queued: shared.queued.clone(),
             space_notice: shared.space_notice.clone(),
             waiting_to_start: shared.start.is_some()
                 && shared.terminal_state.is_none(),
@@ -441,6 +464,7 @@ impl CopyProgress {
                 shared.accumulated_active += since.elapsed();
             }
             shared.terminal_state = Some(terminal_state);
+            shared.queued = None;
             shared.terminal_since = Some(Instant::now());
         }
 
@@ -499,7 +523,7 @@ impl CopyProgressSnapshot {
         )];
 
         if let Some(rate) = self.bytes_per_sec {
-            parts.push(format!("{}/s", format_bytes(rate)));
+            parts.push(crate::tf!("{}/s", "{}/sn", format_bytes(rate)));
         }
         if let Some(eta) = self.eta_seconds {
             parts.push(format_eta(eta));
@@ -522,7 +546,11 @@ impl CopyProgressSnapshot {
                 return self.space_notice.clone();
             }
             return (self.skipped_files > 0).then(|| {
-                format!("{} skipped, not verified", self.skipped_files)
+                crate::tf!(
+                    "{} skipped, not verified",
+                    "{} öğe atlandı, doğrulanmadı",
+                    self.skipped_files
+                )
             });
         }
 
@@ -532,8 +560,11 @@ impl CopyProgressSnapshot {
             "items"
         };
         let kind = self.dominant_error.unwrap_or(CopyErrorKind::Other);
-        let mut summary =
-            format!("{} {noun} failed: {}", self.failed_files, kind.describe());
+        let mut summary = if crate::i18n::turkish() {
+            format!("{} öğe başarısız: {}", self.failed_files, kind.describe())
+        } else {
+            format!("{} {noun} failed: {}", self.failed_files, kind.describe())
+        };
 
         if let Some(hint) = kind.hint() {
             summary.push(' ');
@@ -555,21 +586,29 @@ impl CopyProgressSnapshot {
     pub fn window_title(&self, controller: &CopyController) -> String {
         match &self.terminal_state {
             Some(TerminalState::Completed) if self.failed_files > 0 => {
-                "mcopy - Copy incomplete".to_string()
+                crate::i18n::t("mcopy - Copy incomplete").to_string()
             },
-            Some(TerminalState::Completed) => "mcopy - Completed".to_string(),
-            Some(TerminalState::Cancelled) => "mcopy - Cancelled".to_string(),
-            Some(TerminalState::Failed(_)) => "mcopy - Failed".to_string(),
+            Some(TerminalState::Completed) => {
+                crate::i18n::t("mcopy - Completed").to_string()
+            },
+            Some(TerminalState::Cancelled) => {
+                crate::i18n::t("mcopy - Cancelled").to_string()
+            },
+            Some(TerminalState::Failed(_)) => {
+                crate::i18n::t("mcopy - Failed").to_string()
+            },
             None if controller.is_cancelled() => {
-                "mcopy - Cancelling".to_string()
+                crate::i18n::t("mcopy - Cancelling").to_string()
             },
-            None if controller.is_paused() => "mcopy - Paused".to_string(),
+            None if controller.is_paused() => {
+                crate::i18n::t("mcopy - Paused").to_string()
+            },
             None if self.total_files == 0
                 || (self.processed_files() == 0 && self.active_files == 0) =>
             {
-                "mcopy - Preparing".to_string()
+                crate::i18n::t("mcopy - Preparing").to_string()
             },
-            None => "mcopy - Copying".to_string(),
+            None => crate::i18n::t("mcopy - Copying").to_string(),
         }
     }
 }
@@ -581,7 +620,7 @@ pub(crate) fn format_bytes(bytes: u64) -> String {
     const TIB: f64 = GIB * 1024.0;
 
     let b = bytes as f64;
-    if b >= TIB {
+    crate::i18n::decimal(if b >= TIB {
         format!("{:.2} TB", b / TIB)
     } else if b >= GIB {
         format!("{:.2} GB", b / GIB)
@@ -591,20 +630,20 @@ pub(crate) fn format_bytes(bytes: u64) -> String {
         format!("{:.0} KB", b / KIB)
     } else {
         format!("{bytes} B")
-    }
+    })
 }
 
 pub(crate) fn format_eta(seconds: u64) -> String {
     if seconds >= 3600 {
         let h = seconds / 3600;
         let m = (seconds % 3600) / 60;
-        format!("{h}h {m}m left")
+        crate::tf!("{h}h {m}m left", "{h} sa {m} dk kaldı")
     } else if seconds >= 60 {
         let m = seconds / 60;
         let s = seconds % 60;
-        format!("{m}m {s}s left")
+        crate::tf!("{m}m {s}s left", "{m} dk {s} sn kaldı")
     } else {
-        format!("{seconds}s left")
+        crate::tf!("{seconds}s left", "{seconds} sn kaldı")
     }
 }
 
@@ -865,6 +904,54 @@ mod tests {
         assert_eq!(
             snapshot.window_title(&CopyController::new()),
             "mcopy - Failed"
+        );
+    }
+
+    #[test]
+    fn turkish_window_text_and_queue_controls() {
+        // Language is process-wide. Keep English regression tests isolated.
+        const CHILD: &str = "MCOPY_TURKISH_WINDOW_TEST";
+        if std::env::var_os(CHILD).is_none() {
+            let status =
+                std::process::Command::new(std::env::current_exe().unwrap())
+                    .args(["--exact", std::thread::current().name().unwrap()])
+                    .env(CHILD, "1")
+                    .status()
+                    .unwrap();
+            assert!(status.success());
+            return;
+        }
+        crate::i18n::Language::Tr.select();
+        let control = CopyController::new();
+        let progress = CopyProgress::preparing();
+        let position = QueuePosition {
+            place: 2,
+            waiting: 3,
+        };
+        let name = "Çalışma alanı İÖÜĞŞç/".repeat(24);
+        progress.set_queue(Some((position, name.clone())));
+        progress.move_in_queue(QueueMove::Later);
+        assert!(matches!(progress.take_move(), Some(QueueMove::Later)));
+        assert!(progress.take_move().is_none());
+        assert_eq!(progress.snapshot().queued, Some((position, name)));
+        progress.set_queue(None);
+        assert_eq!(
+            progress.snapshot().window_title(&control),
+            "mcopy - Hazırlanıyor"
+        );
+        assert_eq!(format_bytes(1572864), "1,5 MB");
+        assert_eq!(format_eta(3665), "1 sa 1 dk kaldı");
+        assert_eq!(format_eta(125), "2 dk 5 sn kaldı");
+        assert_eq!(crate::i18n::duration(1250), "1,25 sn");
+        assert_eq!(
+            crate::i18n::t("Apply to all remaining conflicts"),
+            "Kalan tüm çakışmalara uygula"
+        );
+        assert_eq!(crate::i18n::t("Paste with mcopy"), "mcopy ile yapıştır");
+        progress.cancelled();
+        assert_eq!(
+            progress.snapshot().window_title(&control),
+            "mcopy - İptal edildi"
         );
     }
 

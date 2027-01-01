@@ -1,11 +1,15 @@
+mod speed;
 mod state;
 
+use speed::SpeedPanel;
 pub use state::CopyProgress;
 use state::CopyProgressSnapshot;
 pub(crate) use state::format_bytes;
 
 use crate::CopyController;
+use crate::clipboard::QueueMove;
 use crate::copy::ConflictReceiver;
+use crate::i18n::t;
 use crate::ui::conflict::open_conflict_window;
 use crate::ui::shutdown::{self, ShutdownRequest};
 use crate::ui::theme::{ButtonTone, Palette, WINDOW_HEIGHT, WINDOW_WIDTH};
@@ -14,12 +18,14 @@ use crate::ui::widgets::{
     file_name_row, header_row, message_banner, progress_bar, status_text,
     surface_card,
 };
+use gpui::prelude::FluentBuilder;
 use gpui::*;
 use std::time::Duration;
 
 pub struct ProgressWindow {
     progress: CopyProgress,
     controller: CopyController,
+    speed_panel: SpeedPanel,
     shutdown: ShutdownRequest,
     refresh_loop_started: bool,
     close_guard_registered: bool,
@@ -32,6 +38,7 @@ impl ProgressWindow {
         Self {
             progress,
             controller,
+            speed_panel: SpeedPanel::default(),
             shutdown: ShutdownRequest::new(),
             refresh_loop_started: false,
             close_guard_registered: false,
@@ -187,11 +194,126 @@ impl Render for ProgressWindow {
             shutdown::close(window);
         }
 
+        // The main controls stay put while the window reveals the row below.
+        let retry = snapshot.is_terminal() && !snapshot.details.is_empty();
+        let main = div()
+            .w_full()
+            .h(px(WINDOW_HEIGHT))
+            .flex()
+            .flex_col()
+            .justify_between()
+            .px_6()
+            .py_5();
+        let card = |body: Div, actions: Div| {
+            surface_card(&palette)
+                .size_full()
+                .overflow_hidden()
+                .font_family("Inter")
+                .child(
+                    body.child(actions.child(self.speed_toggle(&palette, cx))),
+                )
+                .when(self.speed_panel.visible(), |card| {
+                    card.child(self.speed_controls(
+                        &palette,
+                        snapshot.is_terminal() && !retry,
+                    ))
+                })
+        };
+
+        if let Some((position, paths)) = &snapshot.queued {
+            window.set_window_title(&format!(
+                "mcopy - {} ({}/{})",
+                t("Queued"),
+                position.place,
+                position.waiting
+            ));
+            let movement = |id, label, action, disabled| {
+                let progress = self.progress.clone();
+                action_button(
+                    id,
+                    label,
+                    ButtonTone::Outline,
+                    disabled,
+                    &palette,
+                    move |_, _, _| progress.move_in_queue(action),
+                )
+            };
+            let cancel = self.controller.clone();
+            let body = main
+                .child(drag_region(header_row(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(brand_mark(&palette))
+                        .child(status_text(
+                            t("Queued").into(),
+                            palette.title_text,
+                        )),
+                    counter_display(
+                        position.place,
+                        position.waiting,
+                        palette.title_text,
+                        palette.muted_text,
+                    ),
+                )))
+                .child(
+                    div()
+                        .id("queued-paths")
+                        .flex_1()
+                        .min_h_0()
+                        .my_2()
+                        .overflow_scroll()
+                        .children(paths.lines().enumerate().map(
+                            |(index, line)| {
+                                let row = div()
+                                    .whitespace_nowrap()
+                                    .child(line.to_owned());
+                                if index == 0 {
+                                    row.text_sm()
+                                        .text_color(rgb(palette.title_text))
+                                        .mb_1()
+                                } else {
+                                    row.text_xs()
+                                        .text_color(rgb(palette.muted_text))
+                                }
+                            },
+                        )),
+                );
+            return card(
+                body,
+                controls_row(
+                    Some(
+                        movement(
+                            "earlier",
+                            "Move up",
+                            QueueMove::Earlier,
+                            position.place == 1,
+                        )
+                        .into_any_element(),
+                    ),
+                    movement(
+                        "later",
+                        "Move down",
+                        QueueMove::Later,
+                        position.place == position.waiting,
+                    ),
+                    action_button(
+                        "remove",
+                        "Remove",
+                        ButtonTone::Primary,
+                        false,
+                        &palette,
+                        move |_, _, _| cancel.cancel(),
+                    ),
+                ),
+            );
+        }
+
         let pause_controller = self.controller.clone();
         let ready =
             snapshot.waiting_to_start && !self.controller.is_cancelled();
         let pause_progress = self.progress.clone();
-        let retry = snapshot.is_terminal() && !snapshot.details.is_empty();
         let primary_button = action_button(
             "pause-copy",
             if ready {
@@ -280,7 +402,7 @@ impl Render for ProgressWindow {
 
         let failure = if ready {
             Some(
-                "Both check the source. Copy + verify also checks the output."
+                t("Both check the source. Copy + verify also checks the output.")
                     .to_string(),
             )
         } else {
@@ -289,109 +411,93 @@ impl Render for ProgressWindow {
         let failure_is_error = snapshot.failure_is_actionable();
         let stats_display = snapshot.transfer_stats();
 
-        surface_card(&palette)
-            .w(px(WINDOW_WIDTH))
-            .h(px(WINDOW_HEIGHT))
-            .font_family("Inter")
-            .child(
+        let body = main
+            .child(if retry {
                 div()
                     .w_full()
-                    .h_full()
                     .flex()
                     .flex_col()
-                    .justify_between()
-                    .px_6()
-                    .py_5()
-                    .child(if retry {
+                    .gap_1()
+                    .child(drag_region(status_text(
+                        crate::tf!(
+                            "{} failed · {} copied · {} skipped",
+                            "{} başarısız · {} kopyalandı · {} atlandı",
+                            snapshot.failed_files,
+                            snapshot.completed_files,
+                            snapshot.skipped_files
+                        ),
+                        palette.error_text,
+                    )))
+                    .child(
                         div()
-                            .w_full()
-                            .flex()
-                            .flex_col()
-                            .gap_1()
-                            .child(drag_region(status_text(
-                                format!(
-                                    "{} failed · {} copied · {} skipped",
-                                    snapshot.failed_files,
-                                    snapshot.completed_files,
-                                    snapshot.skipped_files
-                                ),
-                                palette.error_text,
-                            )))
-                            .child(
-                                div()
-                                    .id("copy-failures")
-                                    .h(px(62.))
-                                    .overflow_scroll()
-                                    .text_xs()
-                                    .text_color(rgb(palette.muted_text))
-                                    .children(snapshot.details.iter().map(
-                                        |detail| {
-                                            div()
-                                                .whitespace_nowrap()
-                                                .child(detail.clone())
-                                        },
-                                    )),
-                            )
-                            .into_any_element()
-                    } else {
-                        drag_region(
+                            .id("copy-failures")
+                            .h(px(62.))
+                            .overflow_scroll()
+                            .text_xs()
+                            .text_color(rgb(palette.muted_text))
+                            .children(snapshot.details.iter().map(|detail| {
+                                div().whitespace_nowrap().child(detail.clone())
+                            })),
+                    )
+                    .into_any_element()
+            } else {
+                drag_region(
+                    div()
+                        .w_full()
+                        .flex()
+                        .flex_col()
+                        .gap_3()
+                        .child(header_row(
                             div()
-                                .w_full()
                                 .flex()
-                                .flex_col()
-                                .gap_3()
-                                .child(header_row(
-                                    div()
-                                        .flex()
-                                        .items_center()
-                                        .gap_2()
-                                        .child(brand_mark(&palette))
-                                        .child(status_text(
-                                            if ready {
-                                                "Ready to copy".into()
-                                            } else {
-                                                visual.status_label.to_string()
-                                            },
-                                            visual.status_color,
-                                        )),
-                                    counter_display(
-                                        snapshot.processed_files(),
-                                        snapshot.total_files,
-                                        visual.counter_primary_color,
-                                        visual.counter_secondary_color,
-                                    ),
-                                ))
-                                .child(progress_bar(
-                                    snapshot.percent(),
-                                    visual.progress_fill,
-                                    &palette,
-                                ))
-                                .child(file_name_row(
+                                .items_center()
+                                .gap_2()
+                                .child(brand_mark(&palette))
+                                .child(status_text(
                                     if ready {
-                                        format!(
-                                            "{} selected",
-                                            format_bytes(snapshot.total_bytes)
-                                        )
+                                        t("Ready to copy").into()
                                     } else {
-                                        file_display
+                                        visual.status_label.to_string()
                                     },
-                                    stats_display,
-                                    &palette,
+                                    visual.status_color,
                                 )),
-                        )
-                        .into_any_element()
-                    })
-                    .child(message_banner(
-                        failure.unwrap_or_default(),
-                        failure_is_error,
-                        &palette,
-                    ))
-                    .child(controls_row(
-                        open_log_button,
-                        cancel_button,
-                        primary_button,
-                    )),
-            )
+                            counter_display(
+                                snapshot.processed_files(),
+                                snapshot.total_files,
+                                visual.counter_primary_color,
+                                visual.counter_secondary_color,
+                            ),
+                        ))
+                        .child(progress_bar(
+                            snapshot.percent(),
+                            visual.progress_fill,
+                            &palette,
+                        ))
+                        .child(file_name_row(
+                            if ready {
+                                crate::tf!(
+                                    "{} selected",
+                                    "{} seçildi",
+                                    format_bytes(snapshot.total_bytes)
+                                )
+                            } else {
+                                file_display
+                            },
+                            stats_display,
+                            &palette,
+                        )),
+                )
+                .into_any_element()
+            })
+            .child(message_banner(
+                failure.unwrap_or_default(),
+                failure_is_error,
+                &palette,
+            ));
+        card(
+            body,
+            controls_row(open_log_button, cancel_button, primary_button),
+        )
     }
 }
 
@@ -416,71 +522,71 @@ fn resolve_visual_state(
             || (snapshot.failed_files > 0 && !snapshot.is_cancelled_terminal())
         {
             VisualState {
-                status_label: "Copy Failed",
+                status_label: t("Copy Failed"),
                 status_color: palette.error_text,
                 counter_primary_color: palette.muted_text,
                 counter_secondary_color: palette.soft_text,
                 progress_fill: palette.error_text,
-                primary_label: "Failed",
+                primary_label: t("Failed"),
                 primary_tone: ButtonTone::Primary,
-                file_placeholder: "Could not complete the copy operation.",
+                file_placeholder: t("Could not complete the copy operation."),
             }
         } else if snapshot.is_cancelled_terminal() || controller.is_cancelled()
         {
             VisualState {
-                status_label: "Cancelled",
+                status_label: t("Cancelled"),
                 status_color: palette.muted_text,
                 counter_primary_color: palette.muted_text,
                 counter_secondary_color: palette.soft_text,
                 progress_fill: palette.warning_fill,
-                primary_label: "Stopped",
+                primary_label: t("Stopped"),
                 primary_tone: ButtonTone::Primary,
-                file_placeholder: "Copy stopped before the next item.",
+                file_placeholder: t("Copy stopped before the next item."),
             }
         } else {
             VisualState {
-                status_label: "Completed",
+                status_label: t("Completed"),
                 status_color: palette.title_text,
                 counter_primary_color: palette.title_text,
                 counter_secondary_color: palette.muted_text,
                 progress_fill: palette.success_fill,
-                primary_label: "Done",
+                primary_label: t("Done"),
                 primary_tone: ButtonTone::Primary,
-                file_placeholder: "All items were copied.",
+                file_placeholder: t("All items were copied."),
             }
         }
     } else if controller.is_cancelled() {
         VisualState {
-            status_label: "Cancelling",
+            status_label: t("Cancelling"),
             status_color: palette.muted_text,
             counter_primary_color: palette.muted_text,
             counter_secondary_color: palette.soft_text,
             progress_fill: palette.warning_fill,
-            primary_label: "Pause",
+            primary_label: t("Pause"),
             primary_tone: ButtonTone::Primary,
-            file_placeholder: "Finishing active copies before exit.",
+            file_placeholder: t("Finishing active copies before exit."),
         }
     } else if controller.is_paused() {
         VisualState {
-            status_label: "Paused",
+            status_label: t("Paused"),
             status_color: palette.muted_text,
             counter_primary_color: palette.muted_text,
             counter_secondary_color: palette.soft_text,
             progress_fill: palette.paused_fill,
             primary_label: "Resume",
             primary_tone: ButtonTone::Success,
-            file_placeholder: "Waiting to resume the queue.",
+            file_placeholder: t("Waiting to resume the queue."),
         }
     } else {
         VisualState {
-            status_label: "Copying Items",
+            status_label: t("Copying Items"),
             status_color: palette.title_text,
             counter_primary_color: palette.title_text,
             counter_secondary_color: palette.muted_text,
             progress_fill: palette.active_fill,
-            primary_label: "Pause",
+            primary_label: t("Pause"),
             primary_tone: ButtonTone::Primary,
-            file_placeholder: "Preparing the copy queue.",
+            file_placeholder: t("Preparing the copy queue."),
         }
     }
 }

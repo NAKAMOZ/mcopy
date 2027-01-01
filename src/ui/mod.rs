@@ -12,7 +12,9 @@ use gpui::{
     AppContext, AsyncApp, Bounds, Pixels, Render, Size, WindowHandle,
     WindowOptions,
 };
-pub use notice::{show_notice_window, show_recovery};
+pub use notice::{
+    show_notice_window, show_recovery, show_recovery_with_settings,
+};
 pub use progress::{CopyProgress, show_progress_window};
 #[cfg(not(mcopy_store))]
 pub use update_prompt::show_update_prompt;

@@ -68,12 +68,13 @@ impl CopySummary {
     pub fn ensure_success(&self) -> anyhow::Result<()> {
         if !self.succeeded() {
             let status = if self.was_cancelled {
-                "Copy cancelled"
+                crate::i18n::t("Copy cancelled")
             } else {
-                "Copy incomplete"
+                crate::i18n::t("Copy incomplete")
             };
-            anyhow::bail!(
+            anyhow::bail!(crate::tf!(
                 "{status}: {} copied, {} skipped, {} failed, {} cancelled{}",
+                "{status}: {} kopyalandı, {} atlandı, {} başarısız, {} iptal edildi{}",
                 self.copied,
                 self.skipped,
                 self.failed,
@@ -82,7 +83,7 @@ impl CopySummary {
                     .iter()
                     .map(|f| format!("\n{f}"))
                     .collect::<String>()
-            );
+            ));
         }
         Ok(())
     }
@@ -148,7 +149,9 @@ pub async fn copy_streaming(
         target,
         &[src.to_owned()],
     )? {
-        anyhow::bail!("The destination overlaps a selected source.");
+        anyhow::bail!(crate::i18n::t(
+            "The destination overlaps a selected source."
+        ));
     }
     let mut summary = CopySummary::default();
     if !control.wait_until_resumed().await {
@@ -438,7 +441,9 @@ async fn copy_leaf(
                 ConflictAction::Overwrite if type_mismatch => {
                     return Err(std::io::Error::new(
                         ErrorKind::AlreadyExists,
-                        "Cannot replace a folder with a file. Choose Skip or Keep Both.",
+                        crate::i18n::t(
+                            "Cannot replace a folder with a file. Choose Skip or Keep Both.",
+                        ),
                     ));
                 },
                 ConflictAction::Overwrite => {

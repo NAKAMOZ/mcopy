@@ -103,11 +103,15 @@ fn enumerate(file: &Path) -> io::Result<Vec<OsString>> {
     let search = Search(handle);
     let mut result = Vec::new();
     loop {
-        let end = data
-            .cStreamName
-            .iter()
-            .position(|&w| w == 0)
-            .ok_or_else(|| io::Error::other("Incomplete NTFS stream name"))?;
+        let end =
+            data.cStreamName
+                .iter()
+                .position(|&w| w == 0)
+                .ok_or_else(|| {
+                    io::Error::other(crate::i18n::t(
+                        "Incomplete NTFS stream name",
+                    ))
+                })?;
         let name = &data.cStreamName[..end];
         // The unnamed stream is copied by the main transfer.
         let suffix = b":$DATA".map(u16::from);
@@ -115,11 +119,15 @@ fn enumerate(file: &Path) -> io::Result<Vec<OsString>> {
             .strip_prefix(&[u16::from(b':')])
             .and_then(|n| n.strip_suffix(&suffix))
         else {
-            return Err(io::Error::other("Unsupported NTFS stream type"));
+            return Err(io::Error::other(crate::i18n::t(
+                "Unsupported NTFS stream type",
+            )));
         };
         let forbidden = b"/:\\".map(u16::from);
         if label.iter().any(|w| forbidden.contains(w)) {
-            return Err(io::Error::other("Invalid NTFS stream name"));
+            return Err(io::Error::other(crate::i18n::t(
+                "Invalid NTFS stream name",
+            )));
         }
         if !label.is_empty() {
             result.push(OsString::from_wide(name));

@@ -6,6 +6,7 @@ image="$(realpath "${1:?pass the AppImage path}")"
 work="$(mktemp -d "$HOME/.mcopy-test.XXXXXXXX")"
 trap 'rm -rf -- "$work"' EXIT
 export HOME="$work/profile"
+export LC_ALL=C
 export XDG_DATA_HOME="$HOME/.local/share" XDG_RUNTIME_DIR="$HOME/runtime"
 export XDG_CACHE_HOME="$HOME/.cache" XDG_STATE_HOME="$HOME/.local/state"
 export XDG_CONFIG_HOME="$HOME/.config"

@@ -10,6 +10,7 @@
 //! This window is the smallest thing that turns those silent exits into an
 //! explanation.
 
+use crate::profile::{Operation, Profile, Settings};
 use crate::ui::shutdown;
 use crate::ui::theme::{ButtonTone, Palette};
 use crate::ui::widgets::{action_button, logo_mark};
@@ -20,8 +21,8 @@ use crate::{
 use gpui::*;
 use std::sync::Arc;
 
-const NOTICE_WIDTH: f32 = 380.0;
-const NOTICE_HEIGHT: f32 = 150.0;
+const NOTICE_WIDTH: f32 = 460.0;
+const NOTICE_HEIGHT: f32 = 198.0;
 const SIDE_PADDING: f32 = 20.0;
 
 struct NoticeWindow {
@@ -31,27 +32,47 @@ struct NoticeWindow {
     job: Option<Arc<Recovery>>,
     runtime: Option<tokio::runtime::Handle>,
     active: Option<CopyController>,
+    settings: Settings,
+    history: Option<bool>,
 }
 
 impl NoticeWindow {
     fn recover(&mut self, action: Action, cx: &mut Context<Self>) {
         let Some(job) = self.job.take() else { return };
         let control = CopyController::new();
+        let settings = self.settings;
+        let history = self.history;
+        control.set_speed_limit(settings.limit);
         self.active = Some(control.clone());
-        self.message = "Checking files and applying your choice…".into();
+        self.message =
+            crate::i18n::t("Checking files and applying your choice…").into();
         cx.notify();
-        let task =
-            self.runtime.as_ref().unwrap().spawn(async move {
-                job.recover(action, &control, None).await
-            });
+        let task = self.runtime.as_ref().unwrap().spawn(async move {
+            let start = std::time::Instant::now();
+            let result = job.recover(action, &control, None).await;
+            if settings.history
+                && !matches!(action, Action::Discard)
+                && let Ok(profile) = Profile::current()
+            {
+                profile.record(
+                    history,
+                    Operation::Recovery,
+                    start,
+                    result.is_ok(),
+                );
+            }
+            result
+        });
         cx.spawn(async move |view, cx| {
             let result = task.await;
             let _ = view.update(cx, |view, cx| {
                 view.active = None;
                 view.message = match result {
                     Ok(Ok(())) => match action {
-                        Action::Discard => "Partial copy discarded.",
-                        _ => "Copy completed.",
+                        Action::Discard => {
+                            crate::i18n::t("Partial copy discarded.")
+                        },
+                        _ => crate::i18n::t("Copy completed."),
                     }
                     .into(),
                     Ok(Err(e)) => e.to_string().into(),
@@ -172,6 +193,9 @@ impl Render for NoticeWindow {
                     .left(px(SIDE_PADDING))
                     .top(px(64.))
                     .w(px(NOTICE_WIDTH - SIDE_PADDING * 2.))
+                    .id("notice-text")
+                    .h(px(height - 126.))
+                    .overflow_scroll()
                     .text_size(px(12.))
                     .line_height(px(17.))
                     .text_color(rgb(palette.muted_text))
@@ -209,16 +233,37 @@ pub(crate) fn notice_window_options(bounds: Bounds<Pixels>) -> WindowOptions {
 
 /// Show `message` and block until the user dismisses it.
 pub fn show_notice_window(title: &str, message: &str) {
-    show(title, message, None)
+    show(title, message, None, Settings::default(), None)
 }
 
 pub fn show_recovery(job: Recovery) -> anyhow::Result<()> {
+    let settings = Profile::current().map(|p| p.load()).unwrap_or_default();
+    show_recovery_with_settings(job, settings, None)
+}
+
+pub fn show_recovery_with_settings(
+    job: Recovery,
+    settings: Settings,
+    history: Option<bool>,
+) -> anyhow::Result<()> {
     let message = job.description()?;
-    show("Interrupted copy", &message, Some(Arc::new(job)));
+    show(
+        crate::i18n::t("Interrupted copy"),
+        &message,
+        Some(Arc::new(job)),
+        settings,
+        history,
+    );
     Ok(())
 }
 
-fn show(title: &str, message: &str, job: Option<Arc<Recovery>>) {
+fn show(
+    title: &str,
+    message: &str,
+    job: Option<Arc<Recovery>>,
+    settings: Settings,
+    history: Option<bool>,
+) {
     let runtime = job.as_ref().map(|_| tokio::runtime::Handle::current());
     let height = if job.is_some() { 244. } else { NOTICE_HEIGHT };
     let title: SharedString = title.to_string().into();
@@ -236,6 +281,8 @@ fn show(title: &str, message: &str, job: Option<Arc<Recovery>>) {
                 job,
                 runtime,
                 active: None,
+                settings,
+                history,
             },
         )
         .await?;

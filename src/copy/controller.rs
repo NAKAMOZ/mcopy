@@ -1,5 +1,12 @@
-use std::sync::{Arc, atomic::AtomicBool, atomic::Ordering};
-use tokio::sync::Notify;
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, AtomicU32, Ordering},
+};
+use std::time::Duration;
+use tokio::{
+    sync::{Mutex, Notify},
+    time::Instant,
+};
 
 /// Cooperative control for copy operations.
 ///
@@ -12,6 +19,8 @@ pub struct CopyController {
     #[cfg(test)]
     pub(super) simulate_disk_full: bool,
     pub(super) verify: bool,
+    limit: Arc<AtomicU32>,
+    next_write: Arc<Mutex<Instant>>,
     paused: Arc<AtomicBool>,
     cancelled: Arc<AtomicBool>,
     /// Wakes tasks parked in `wait_until_resumed` on resume or cancel, so the
@@ -29,6 +38,8 @@ impl Default for CopyController {
             simulate_disk_full: false,
             space_notice: None,
             verify: true,
+            limit: Arc::default(),
+            next_write: Arc::new(Mutex::new(Instant::now())),
             paused: Arc::default(),
             cancelled: Arc::default(),
             notify: Arc::default(),
@@ -66,6 +77,7 @@ impl CopyController {
     pub fn pause(&self) {
         if !self.is_cancelled() {
             self.paused.store(true, Ordering::Release);
+            self.notify.notify_waiters();
         }
     }
 
@@ -85,6 +97,65 @@ impl CopyController {
 
     pub fn is_cancelled(&self) -> bool {
         self.cancelled.load(Ordering::Acquire)
+    }
+
+    /// Aggregate MiB/s for all roots and workers. Zero disables pacing.
+    pub fn set_speed_limit(&self, mib: u32) {
+        if self.limit.swap(mib, Ordering::AcqRel) != mib {
+            self.notify.notify_waiters();
+        }
+    }
+
+    pub fn speed_limit(&self) -> u32 {
+        self.limit.load(Ordering::Acquire)
+    }
+
+    // Pay for each write before issuing it, including the last short buffer.
+    // One timer serves all workers. Carry timer overshoot forward but never
+    // accumulate more than 10ms of credit while waiting for disk I/O.
+    pub(super) async fn pace(&self, bytes: usize) -> bool {
+        if self.speed_limit() == 0 {
+            return self.wait_until_resumed().await;
+        }
+        let mut next = tokio::select! {
+            _ = self.cancelled() => return false,
+            guard = self.next_write.lock() => guard,
+        };
+        loop {
+            let changed = self.notify.notified();
+            if !self.wait_until_resumed().await {
+                return false;
+            }
+            let limit = self.speed_limit();
+            if limit == 0 {
+                return true;
+            }
+            let cost = Duration::from_secs_f64(
+                bytes as f64 / (f64::from(limit) * 1048576.),
+            );
+            let now = Instant::now();
+            let start = if now.saturating_duration_since(*next)
+                > Duration::from_millis(10)
+            {
+                now
+            } else {
+                *next
+            };
+            let due = start + cost;
+            if due > now {
+                tokio::select! {
+                    _ = changed => {
+                        *next = Instant::now();
+                        continue;
+                    },
+                    _ = tokio::time::sleep_until(due) => {},
+                }
+            }
+            if !self.is_paused() && self.speed_limit() == limit {
+                *next = due;
+                return !self.is_cancelled();
+            }
+        }
     }
 
     pub async fn cancelled(&self) {

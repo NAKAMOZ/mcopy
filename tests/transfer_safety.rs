@@ -470,7 +470,7 @@ fn cli_reports_skips_as_unverified() -> anyhow::Result<()> {
     fs::write(out.join("data"), b"part")?;
     for stream in [false, true] {
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_mcopy"));
-        cmd.arg(&src).arg(&out).args([
+        cmd.args(["--language", "en"]).arg(&src).arg(&out).args([
             "--no-progress",
             "--verify",
             "--on-conflict",

@@ -16,14 +16,14 @@ use tokio::sync::{mpsc, oneshot};
     serde::Deserialize,
 )]
 pub enum ConflictPolicy {
-    /// Replace the existing destination file.
+    #[value(help = crate::i18n::t("Replace the existing destination file"))]
     #[default]
     Overwrite,
-    /// Leave the existing destination file untouched and skip the item.
+    #[value(help = crate::i18n::t("Leave the existing destination file untouched and skip the item"))]
     Skip,
-    /// Keep both files by appending ` - Copy` (and a counter if needed).
+    #[value(help = crate::i18n::t("Keep both files by appending ` - Copy` (and a counter if needed)"))]
     Rename,
-    /// Prompt the caller interactively when a conflict is encountered.
+    #[value(help = crate::i18n::t("Prompt the caller interactively when a conflict is encountered"))]
     Ask,
 }
 

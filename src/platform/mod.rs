@@ -28,15 +28,15 @@ mod windows;
 pub trait ContextMenu {
     fn install(exe_path: &Path) -> anyhow::Result<()> {
         let _ = exe_path;
-        anyhow::bail!(
+        anyhow::bail!(crate::i18n::t(
             "Context menu integration is not supported on this platform"
-        )
+        ))
     }
 
     fn uninstall() -> anyhow::Result<()> {
-        anyhow::bail!(
+        anyhow::bail!(crate::i18n::t(
             "Context menu integration is not supported on this platform"
-        )
+        ))
     }
 
     fn state() -> anyhow::Result<ContextMenuInstallState> {
@@ -110,7 +110,9 @@ pub(crate) fn home_dir() -> anyhow::Result<String> {
     dirs::home_dir()
         .map(|p| p.to_string_lossy().into_owned())
         .ok_or_else(|| {
-            anyhow::anyhow!("Could not determine the home directory")
+            anyhow::anyhow!(crate::i18n::t(
+                "Could not determine the home directory"
+            ))
         })
 }
 
@@ -122,10 +124,11 @@ pub(crate) fn home_dir() -> anyhow::Result<String> {
 pub fn install_or_update_context_menu(exe_path: &Path) -> anyhow::Result<bool> {
     let location = location::classify(exe_path);
     if let Some(reason) = location.blocking_reason() {
-        anyhow::bail!(
+        anyhow::bail!(crate::tf!(
             "mcopy is running from a location that will not persist. {}",
+            "mcopy geçici bir konumdan çalışıyor. {}",
             reason.remedy()
-        );
+        ));
     }
 
     if Platform::state()?.is_current_version()

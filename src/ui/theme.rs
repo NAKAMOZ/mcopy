@@ -10,6 +10,7 @@ use std::time::Duration;
 
 pub const WINDOW_WIDTH: f32 = 560.0;
 pub const WINDOW_HEIGHT: f32 = 200.0;
+pub const SPEED_PANEL_HEIGHT: f32 = 58.0;
 pub const ACTION_BUTTON_WIDTH: f32 = 92.0;
 pub const AUTO_CLOSE_DELAY: Duration = Duration::from_millis(900);
 

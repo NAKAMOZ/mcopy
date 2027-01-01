@@ -75,15 +75,21 @@ impl CopyErrorKind {
     /// Short phrase naming the cause, for the progress banner.
     pub fn describe(self) -> &'static str {
         match self {
-            Self::SourceChanged => "source changed during copy",
-            Self::DestinationChanged => "destination changed during copy",
-            Self::VerificationFailed => "destination checksum mismatch",
-            Self::PermissionDenied => "permission denied",
-            Self::NotFound => "source no longer exists",
-            Self::Unavailable => "drive or network share unavailable",
-            Self::ReadOnly => "destination is read-only",
-            Self::NoSpace => "not enough free space",
-            Self::Other => "see the mcopy log for details",
+            Self::SourceChanged => crate::i18n::t("source changed during copy"),
+            Self::DestinationChanged => {
+                crate::i18n::t("destination changed during copy")
+            },
+            Self::VerificationFailed => {
+                crate::i18n::t("destination checksum mismatch")
+            },
+            Self::PermissionDenied => crate::i18n::t("permission denied"),
+            Self::NotFound => crate::i18n::t("source no longer exists"),
+            Self::Unavailable => {
+                crate::i18n::t("drive or network share unavailable")
+            },
+            Self::ReadOnly => crate::i18n::t("destination is read-only"),
+            Self::NoSpace => crate::i18n::t("not enough free space"),
+            Self::Other => crate::i18n::t("see the mcopy log for details"),
         }
     }
 
@@ -94,29 +100,37 @@ impl CopyErrorKind {
     /// in System Settings rather than in `chmod`, so it is worth naming.
     pub fn hint(self) -> Option<&'static str> {
         match self {
-            Self::SourceChanged => {
-                Some("Wait for the file to stop changing and retry.")
-            },
-            Self::DestinationChanged => Some(
+            Self::SourceChanged => Some(crate::i18n::t(
+                "Wait for the file to stop changing and retry.",
+            )),
+            Self::DestinationChanged => Some(crate::i18n::t(
                 "Review the destination before retrying or choose Keep Both.",
-            ),
+            )),
             Self::VerificationFailed => {
-                Some("Check the destination drive and retry.")
+                Some(crate::i18n::t("Check the destination drive and retry."))
             },
-            Self::Unavailable => {
-                Some("Reconnect the drive or network share and retry.")
+            Self::Unavailable => Some(crate::i18n::t(
+                "Reconnect the drive or network share and retry.",
+            )),
+            Self::PermissionDenied if cfg!(target_os = "macos") => {
+                Some(crate::i18n::t(
+                    "Grant mcopy Full Disk Access in System Settings > Privacy & Security.",
+                ))
             },
-            Self::PermissionDenied if cfg!(target_os = "macos") => Some(
-                "Grant mcopy Full Disk Access in System Settings > Privacy & Security.",
-            ),
-            Self::PermissionDenied if cfg!(target_os = "windows") => Some(
-                "Check source and destination permissions and Controlled Folder Access.",
-            ),
-            Self::PermissionDenied => {
-                Some("Check source and destination permissions.")
+            Self::PermissionDenied if cfg!(target_os = "windows") => {
+                Some(crate::i18n::t(
+                    "Check source and destination permissions and Controlled Folder Access.",
+                ))
             },
-            Self::NoSpace => Some("Free up space on the destination volume."),
-            Self::ReadOnly => Some("Remount the destination as writable."),
+            Self::PermissionDenied => Some(crate::i18n::t(
+                "Check source and destination permissions.",
+            )),
+            Self::NoSpace => {
+                Some(crate::i18n::t("Free up space on the destination volume."))
+            },
+            Self::ReadOnly => {
+                Some(crate::i18n::t("Remount the destination as writable."))
+            },
             Self::NotFound | Self::Other => None,
         }
     }

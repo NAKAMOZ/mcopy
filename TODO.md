@@ -4,9 +4,9 @@
 
 | Alan | Güncel durum |
 | --- | --- |
-| Son tamamlanan iş | H05 · Windows ve Docker Samba paylaşımlarında UNC kopyalamayı doğrula |
+| Son tamamlanan iş | F05–F09 · Kopyalama kuyruğu, Türkçe ve İngilizce, hız sınırı, geçmiş ve tercihler |
 | Üzerinde çalışılan görev | Yok |
-| Sıradaki adım | **P01 ve P03** · Test paylaşımı hazır olunca ağ ölçümlerini tamamla. Sıradaki özellik **F05**. |
+| Sıradaki adım | P01 ve P03 · Ayrı makinedeki test paylaşımı hazır olduğunda ağ ölçümlerini tamamla. |
 | Engel veya bekleyen karar | P01 ve P03 için ayrı bir makinede performans ölçümü yapılacak test paylaşımı gerekiyor. |
 
 Sürüm numaraları önerilen çalışma sırasını gösterir. Önce doğrulanan hataları ele al. Sonraki aşamalarda ölçümlere ve test sonuçlarına göre öncelikleri güncelle.
@@ -186,30 +186,30 @@ Bu bölümdeki maddeler kod incelemesinden geliyor. Önce ilgili ortamda davran�
 
 **Hedef** — Birden fazla işi yönetmek ve kullanıcı tercihlerini uygulamak.
 
-- [ ] **F05 · Kopyalama kuyruğu ekle** · H03, H04 ve F04 sonrasında
-  - [ ] Her işin kaynaklarını, hedefini ve çakışma kararlarını ayrı sakla. Aktif iş sırasında gelen yeni işin kuyruğa eklenmesini kullanıcıya göster.
-  - [ ] Bekleyen işleri sıralama ve kaldırma, aktif işi duraklatma ve iptal etme eylemlerini ekle. Aynı anda tek yapıştırma çalıştır.
-  - [ ] **Kabul** — Üç işten ikincisini kaldırmak birinci ve üçüncü işin dosyalarını, sırasını veya pano durumunu bozmuyor.
+- [x] **F05 · Kopyalama kuyruğu ekle** · H03, H04 ve F04 sonrasında
+  - [x] Her işin kaynaklarını, hedefini ve çakışma kararlarını ayrı sakla. Aktif iş sırasında gelen yeni işin kuyruğa eklenmesini kullanıcıya göster.
+  - [x] Bekleyen işleri sıralama ve kaldırma, aktif işi duraklatma ve iptal etme eylemlerini ekle. Aynı anda tek yapıştırma çalıştır.
+  - [x] **Kabul** — Üç işten ikincisini kaldırmak birinci ve üçüncü işin dosyalarını, sırasını veya pano durumunu bozmuyor.
 
-- [ ] **F06 · Türkçe ve çoklu dil desteği ekle**
-  - [ ] CLI, pencere, hata, çakışma ve menü metinlerini derle. Türkçe ve İngilizce karşılıklarını oluştur.
-  - [ ] Sistem dilini algıla, elle seçimi destekle ve eksik çeviriler için varsayılan dili kullan.
-  - [ ] **Kabul** — Her iki dilde uzun metinler, Türkçe karakterler, sayılar ve süreler doğru görünüyor. Mevcut CLI komutları çalışıyor.
+- [x] **F06 · Türkçe ve çoklu dil desteği ekle**
+  - [x] CLI, pencere, hata, çakışma ve menü metinlerini derle. Türkçe ve İngilizce karşılıklarını oluştur.
+  - [x] Sistem dilini algıla, elle seçimi destekle ve eksik çeviriler için varsayılan dili kullan.
+  - [x] **Kabul** — Her iki dilde uzun metinler, Türkçe karakterler, sayılar ve süreler doğru görünüyor. Mevcut CLI komutları çalışıyor.
 
-- [ ] **F07 · Aktarım hızını sınırlama seçeneği ekle** · P03 sonrasında
-  - [ ] Hız birimini ve sınırsız modu tanımla. Sınırı tüm çalışanların toplam aktarımına uygula.
-  - [ ] Çalışan işte sınırı değiştirmeyi, duraklatmayı ve iptali destekle.
-  - [ ] **Kabul** — Tek ve çok işçili ölçümlerde toplam hız seçilen sınıra uyuyor. Bekleyen işler iptal isteğine yanıt veriyor.
+- [x] **F07 · Aktarım hızını sınırlama seçeneği ekle** · P03 sonrasında
+  - [x] Hız birimini ve sınırsız modu tanımla. Sınırı tüm çalışanların toplam aktarımına uygula.
+  - [x] Çalışan işte sınırı değiştirmeyi, duraklatmayı ve iptali destekle.
+  - [x] **Kabul** — Tek ve çok işçili ölçümlerde toplam hız seçilen sınıra uyuyor. Bekleyen işler iptal isteğine yanıt veriyor.
 
-- [ ] **F08 · Kopyalama geçmişini isteğe bağlı tut**
-  - [ ] Saklanacak alanları ve saklama süresini belirle. Kullanıcıya dosya yollarının kaydedilip kaydedilmediğini göster.
-  - [ ] Geçmişi görüntüleme, kapatma ve silme seçenekleri ekle. [Gizlilik belgesini](docs/PRIVACY.md) güncelle.
-  - [ ] **Kabul** — Geçmiş kapalıyken yeni kayıt oluşmuyor. Temizleme, kaynakları veya aktif kuyruğu etkilemiyor.
+- [x] **F08 · Kopyalama geçmişini isteğe bağlı tut**
+  - [x] Saklanacak alanları ve saklama süresini belirle. Kullanıcıya dosya yollarının kaydedilip kaydedilmediğini göster.
+  - [x] Geçmişi görüntüleme, kapatma ve silme seçenekleri ekle. [Gizlilik belgesini](docs/PRIVACY.md) güncelle.
+  - [x] **Kabul** — Geçmiş kapalıyken yeni kayıt oluşmuyor. Temizleme, kaynakları veya aktif kuyruğu etkilemiyor.
 
-- [ ] **F09 · Kullanıcı tercihlerini sakla**
-  - [ ] Dil, hız sınırı, doğrulama ve geçmiş seçeneklerini kullanıcıya özel ayarlarda birleştir. Komut satırı seçeneklerinin önceliğini belgele.
-  - [ ] Varsayılanlara dönmeyi, eksik ayarları ve eski veya bozuk ayar dosyasını yönet.
-  - [ ] **Kabul** — Seçimler yeniden başlatmada korunuyor. Tek seferlik CLI seçimi kalıcı ayarı değiştirmiyor. Bozuk ayarlar uygulamanın açılmasını engellemiyor.
+- [x] **F09 · Kullanıcı tercihlerini sakla**
+  - [x] Dil, hız sınırı, doğrulama ve geçmiş seçeneklerini kullanıcıya özel ayarlarda birleştir. Komut satırı seçeneklerinin önceliğini belgele.
+  - [x] Varsayılanlara dönmeyi, eksik ayarları ve eski veya bozuk ayar dosyasını yönet.
+  - [x] **Kabul** — Seçimler yeniden başlatmada korunuyor. Tek seferlik CLI seçimi kalıcı ayarı değiştirmiyor. Bozuk ayarlar uygulamanın açılmasını engellemiyor.
 
 ## Kontroller
 
@@ -245,6 +245,8 @@ Yeni kayıtları en üste ekle. Tarih veya commit, görev kimliği, doğrulama s
 
 | Tarih veya commit | Görev | Yapılan ve doğrulanan | Sonraki adım veya engel |
 | --- | --- | --- | --- |
+| 2026-12-31 | F05–F09 | Windows’ta üç yapıştırma penceresiyle sıralama, ikinci işi kaldırma, yeni pano seçimini koruma ve duraklatırken hız değiştirme doğrulandı. İlk ve üçüncü çıktılar kaynaklarla eşleşti. 1 MiB/sn sınırında 1 MiB aktarım tek işçiyle 1,14 sn, dört işçiyle 1,04 sn sürdü. Uzun yollarda iki dil, çakışmayı kapatma, atlama ve iki dosyayı koruma denendi. Kalıcı tercihler, tek seferlik seçenekler, bozuk ayarlar ve dosya yolu içermeyen geçmişin saklama sınırları ile temizlenmesi test edildi. | P01 ve P03 ağ ölçümleri bekliyor. |
+| 2026-12-31 | 1.3.0 kontrolleri | Windows’ta biçim, iki Clippy denetimi, standart 266 ve Store 224 test geçti. İki Explorer DLL’i derlendi ve üçer menü komutunun COM testi geçti. | Bu çalıştırmada `MCOPY_TEST_SHARE` tanımlı olmadığı için UNC testi iki yapıda da atlandı. Kurulu MSIX ve Explorer menüleri, macOS ve Linux masaüstü sınamaları bekliyor. |
 | 2026-12-30 | H05 | Windows SMB ve Docker Samba üzerinde iki Windows yapılandırmasıyla gidiş dönüş testi geçti. Normal UNC yolunda doğrudan kopyalama, uzun UNC biçiminde Türkçe dosya adıyla `--verify` denendi. İki yönde de içerik doğrulandı. Docker testi iki kez çalıştırıldı ve her seferinde eşleme ile konteyner kaldırıldı. | P01 ve P03 için fiziksel ağ performansı ayrıca ölçülecek. |
 | 2026-12-30 | R08–R09 | GPUI 0.3 ile StackSafe yaması kaldırıldı. Rust 1.99.1, GPUI makrosundaki `trim_prefix` çağrısını derleyemedi. Rust 1.101.0 ile Windows’ta biçim, iki Clippy denetimi, standart 233 ve Store 194 test geçti. Çakışma sırasında iptal, öğeyi atladı ve iki pencere de kapandı. | H05 için yazılabilir ağ paylaşımı yoktu. Linux ve macOS denetimleri CI’da. |
 | 2026-12-30 | F04 | Alt süreç 4 MiB güvenli yazımdan sonra sonlandırıldı. İlk dosya değişmedi, ikinci dosyada kalan 128 bayt yazıldı. Kaynak, hedef ve geçici dosya değişiklikleri reddedildi. İptal, baştan başlama ve temizleme geçti. Windows’ta standart 232 ve Store 194 test, biçim ve Clippy denetimleri geçti. H05, kurulu paket ve gerçek masaüstü denemeleri yapılmadı. | F05 · Kopyalama kuyruğu ekle. |

@@ -31,7 +31,9 @@ pub trait UpdateInstaller {
 #[cfg(not(target_os = "linux"))]
 fn scratch_download_path(asset_name: &str) -> anyhow::Result<PathBuf> {
     let dir = dirs::cache_dir()
-        .ok_or_else(|| anyhow::anyhow!("no cache directory on this system"))?
+        .ok_or_else(|| {
+            anyhow::anyhow!(crate::i18n::t("no cache directory on this system"))
+        })?
         .join("mcopy")
         .join("updates");
     std::fs::create_dir_all(&dir)?;
@@ -55,10 +57,10 @@ pub(super) fn verified_installer(
         .open(downloaded)?;
     anyhow::ensure!(
         super::asset::digest_of(downloaded)? == expected,
-        "Installer changed after download"
+        crate::i18n::t("Installer changed after download")
     );
     let system = std::env::var_os("SystemRoot")
-        .ok_or_else(|| anyhow::anyhow!("Missing SystemRoot"))?;
+        .ok_or_else(|| anyhow::anyhow!(crate::i18n::t("Missing SystemRoot")))?;
     let powershell =
         Path::new(&system).join(r"System32\WindowsPowerShell\v1.0");
     // Follow the same Authenticode publisher check as the release workflow.
@@ -83,7 +85,9 @@ pub(super) fn verified_installer(
         .output()?;
     anyhow::ensure!(
         result.status.success(),
-        "Could not verify a matching Windows publisher. Check the release manually."
+        crate::i18n::t(
+            "Could not verify a matching Windows publisher. Check the release manually."
+        )
     );
     Ok(guard)
 }
@@ -131,7 +135,9 @@ mod imp {
         }
 
         fn completion_message() -> &'static str {
-            "The installer is starting. mcopy will close so it can finish."
+            crate::i18n::t(
+                "The installer is starting. mcopy will close so it can finish.",
+            )
         }
 
         fn should_exit_after_install() -> bool {
@@ -163,7 +169,9 @@ mod imp {
         }
 
         fn completion_message() -> &'static str {
-            "The installer is open. Follow it to finish updating mcopy."
+            crate::i18n::t(
+                "The installer is open. Follow it to finish updating mcopy.",
+            )
         }
 
         fn should_exit_after_install() -> bool {
@@ -198,7 +206,9 @@ mod imp {
         fn download_path(asset_name: &str) -> anyhow::Result<PathBuf> {
             let current = running_appimage()?;
             let dir = current.parent().ok_or_else(|| {
-                anyhow::anyhow!("could not determine the AppImage's directory")
+                anyhow::anyhow!(crate::i18n::t(
+                    "could not determine the AppImage's directory"
+                ))
             })?;
             Ok(dir.join(format!(".{asset_name}.download")))
         }
@@ -226,7 +236,9 @@ mod imp {
         }
 
         fn completion_message() -> &'static str {
-            "Updated. The new version starts the next time you run mcopy."
+            crate::i18n::t(
+                "Updated. The new version starts the next time you run mcopy.",
+            )
         }
 
         /// The replacement already happened; the running process is unaffected.

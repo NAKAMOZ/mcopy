@@ -6,6 +6,18 @@ All notable user-facing changes to this project are documented in this file.
 
 ### Added
 
+- Queue Paste windows, move a waiting job up or down, or remove it without
+  changing the selection. Only one paste transfers data at a time.
+- Choose Turkish or English with `--language auto|tr|en`. Existing commands
+  retain their names.
+- Set an aggregate transfer limit in MiB/s with `--limit`. Zero restores
+  unlimited transfer speed. Use the arrow at the bottom right of the Paste
+  window to show or hide the speed controls without changing the limit.
+- Opt into local copy history with `mcopy history on`. View, disable or
+  clear it without saving file paths.
+- Save language, speed, verification and history with `mcopy settings set`.
+  View or reset preferences and override them for individual transfers.
+
 - Inspect failed paths in the progress window and retry just those items.
 - Choose **Copy + verify** or pass `--verify` to check SHA-256 before
   publishing a file. A mismatch leaves existing content intact.

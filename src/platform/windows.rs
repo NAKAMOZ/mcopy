@@ -115,14 +115,15 @@ impl WindowsMenu {
         use std::process::Command;
         use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
 
-        let root = exe
-            .parent()
-            .ok_or_else(|| anyhow::anyhow!("Missing install folder"))?;
+        let root = exe.parent().ok_or_else(|| {
+            anyhow::anyhow!(crate::i18n::t("Missing install folder"))
+        })?;
         if !root.join("mcopy.msix").is_file() {
             return Ok(());
         }
-        let windows = std::env::var_os("SystemRoot")
-            .ok_or_else(|| anyhow::anyhow!("Missing SystemRoot"))?;
+        let windows = std::env::var_os("SystemRoot").ok_or_else(|| {
+            anyhow::anyhow!(crate::i18n::t("Missing SystemRoot"))
+        })?;
         let output = Command::new(
             Path::new(&windows)
                 .join(r"System32\WindowsPowerShell\v1.0\powershell.exe"),
@@ -141,11 +142,12 @@ impl WindowsMenu {
         ])
         .output()?;
         if !output.status.success() {
-            anyhow::bail!(
+            anyhow::bail!(crate::tf!(
                 "AppX deployment failed ({}): {}",
+                "AppX kurulumu başarısız oldu ({}): {}",
                 output.status,
                 String::from_utf8_lossy(&output.stderr).trim()
-            );
+            ));
         }
         Ok(())
     }
@@ -154,9 +156,9 @@ impl WindowsMenu {
 impl ContextMenu for WindowsMenu {
     fn install(exe_path: &Path) -> anyhow::Result<()> {
         let hkcu = RegKey::predef(HKEY_CURRENT_USER);
-        let exe_str = exe_path
-            .to_str()
-            .ok_or_else(|| anyhow::anyhow!("The executable path is invalid"))?;
+        let exe_str = exe_path.to_str().ok_or_else(|| {
+            anyhow::anyhow!(crate::i18n::t("The executable path is invalid"))
+        })?;
 
         for entry in MENU_ENTRIES {
             install_entry(&hkcu, exe_str, entry)?;
@@ -223,7 +225,9 @@ impl ContextMenu for WindowsMenu {
             let command = key
                 .open_subkey_with_flags("command", KEY_READ)
                 .and_then(|cmd| cmd.get_value::<String, _>(""));
-            if read_version(&key).as_deref() != Some(CURRENT_VERSION)
+            if key.get_value::<String, _>("").ok().as_deref()
+                != Some(crate::i18n::t(entry.label))
+                || read_version(&key).as_deref() != Some(CURRENT_VERSION)
                 || key.get_value::<String, _>(EXE_PATH_VALUE).ok().as_deref()
                     != Some(exe)
                 || !command.is_ok_and(|value| {
@@ -327,30 +331,40 @@ pub fn uninstall_all_users() -> anyhow::Result<()> {
     let hklm = RegKey::predef(HKEY_LOCAL_MACHINE);
 
     for path in LEGACY_HKLM_PATHS {
-        let (base_path, menu_name) = path
-            .rsplit_once('\\')
-            .ok_or_else(|| anyhow::anyhow!("Invalid menu path: {path}"))?;
+        let (base_path, menu_name) =
+            path.rsplit_once('\\').ok_or_else(|| {
+                anyhow::anyhow!(crate::tf!(
+                    "Invalid menu path: {path}",
+                    "Geçersiz menü yolu: {path}"
+                ))
+            })?;
 
         match hklm.open_subkey_with_flags(base_path, KEY_WRITE) {
             Ok(key) => match key.delete_subkey_all(menu_name) {
                 Ok(()) => {},
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => {},
                 Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
-                    anyhow::bail!(
-                        "Administrator rights are required to remove the \
-                         machine-wide entry at {path}."
-                    )
+                    anyhow::bail!(crate::tf!(
+                        "Administrator rights are required to remove the machine-wide entry at {path}.",
+                        "Sistem genelindeki {path} kaydını kaldırmak için yönetici hakları gerekiyor."
+                    ))
                 },
-                Err(e) => anyhow::bail!("could not remove {path}: {e}"),
+                Err(e) => anyhow::bail!(crate::tf!(
+                    "could not remove {path}: {e}",
+                    "{path} kaldırılamadı: {e}"
+                )),
             },
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {},
             Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
-                anyhow::bail!(
-                    "Administrator rights are required to remove the \
-                     machine-wide entry at {path}."
-                )
+                anyhow::bail!(crate::tf!(
+                    "Administrator rights are required to remove the machine-wide entry at {path}.",
+                    "Sistem genelindeki {path} kaydını kaldırmak için yönetici hakları gerekiyor."
+                ))
             },
-            Err(e) => anyhow::bail!("could not open {path}: {e}"),
+            Err(e) => anyhow::bail!(crate::tf!(
+                "could not open {path}: {e}",
+                "{path} açılamadı: {e}"
+            )),
         }
     }
 
@@ -364,7 +378,7 @@ fn install_entry(
     entry: &MenuEntry,
 ) -> anyhow::Result<()> {
     let (key, _) = root.create_subkey(entry.path)?;
-    key.set_value("", &entry.label)?;
+    key.set_value("", &crate::i18n::t(entry.label))?;
     write_metadata(&key, exe_path)?;
 
     // Explorer invokes the command once per selected item; `--append`
@@ -383,10 +397,14 @@ fn install_entry(
 
 /// Delete one menu entry, splitting its path into base key + entry name.
 fn delete_entry(root: &RegKey, entry: &MenuEntry) -> anyhow::Result<()> {
-    let (base_path, menu_name) = entry
-        .path
-        .rsplit_once('\\')
-        .ok_or_else(|| anyhow::anyhow!("Invalid menu path: {}", entry.path))?;
+    let (base_path, menu_name) =
+        entry.path.rsplit_once('\\').ok_or_else(|| {
+            anyhow::anyhow!(crate::tf!(
+                "Invalid menu path: {}",
+                "Geçersiz menü yolu: {}",
+                entry.path
+            ))
+        })?;
     delete_menu_entry(root, base_path, menu_name)
 }
 
@@ -413,10 +431,18 @@ fn delete_menu_entry(
         Ok(key) => match key.delete_subkey_all(menu_name) {
             Ok(_) => Ok(()),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
-            Err(e) => Err(anyhow::anyhow!("Registry delete error: {}", e)),
+            Err(e) => Err(anyhow::anyhow!(crate::tf!(
+                "Registry delete error: {}",
+                "Kayıt defterinden silinemedi: {}",
+                e
+            ))),
         },
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(e) => Err(anyhow::anyhow!("Registry open error: {}", e)),
+        Err(e) => Err(anyhow::anyhow!(crate::tf!(
+            "Registry open error: {}",
+            "Kayıt defteri açılamadı: {}",
+            e
+        ))),
     }
 }
 

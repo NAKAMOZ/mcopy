@@ -31,7 +31,12 @@ int wmain(int argc, wchar_t** argv) {
         CHECK(SUCCEEDED(command->GetCanonicalName(&canonical)) && canonical == clsid);
         PWSTR title = nullptr;
         CHECK(SUCCEEDED(command->GetTitle(nullptr, &title)) && title);
-        std::wprintf(L"%ls %ls\n", argv[i], title);
+        bool copy = _wcsicmp(argv[i], L"{72ACFD1F-42F1-4FB8-9075-FEB3A865272C}") == 0;
+        CHECK(!wcscmp(title, copy ? L"Copy with mcopy" : L"Paste with mcopy") ||
+              !wcscmp(title, copy ? L"mcopy ile kopyala" : L"mcopy ile yap\u0131\u015ft\u0131r"));
+        char utf8[256];
+        CHECK(WideCharToMultiByte(CP_UTF8, 0, title, -1, utf8, sizeof(utf8), nullptr, nullptr));
+        std::printf("%ls %s\n", argv[i], utf8);
         CoTaskMemFree(title);
         PWSTR icon = nullptr;
         CHECK(SUCCEEDED(command->GetIcon(nullptr, &icon)) && icon);

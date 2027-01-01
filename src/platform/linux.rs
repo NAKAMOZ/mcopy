@@ -27,6 +27,16 @@ const EXE_PATH_FILE: &str = "install-exe";
 const NAUTILUS_SCRIPTS_DIR: &str = ".local/share/nautilus/scripts";
 const NAUTILUS_COPY_SCRIPT: &str = "mcopy-copy";
 const NAUTILUS_PASTE_SCRIPT: &str = "mcopy-paste";
+const TURKISH_COPY_SCRIPT: &str = "mcopy-kopyala";
+const TURKISH_PASTE_SCRIPT: &str = "mcopy-yapıştır";
+
+fn script_names() -> (&'static str, &'static str) {
+    if crate::i18n::turkish() {
+        (TURKISH_COPY_SCRIPT, TURKISH_PASTE_SCRIPT)
+    } else {
+        (NAUTILUS_COPY_SCRIPT, NAUTILUS_PASTE_SCRIPT)
+    }
+}
 
 /// KDE service-menu directories, relative to `$HOME`.
 ///
@@ -44,9 +54,9 @@ pub struct LinuxMenu;
 impl ContextMenu for LinuxMenu {
     fn install(exe_path: &Path) -> anyhow::Result<()> {
         let home = home_dir()?;
-        let exe_str = exe_path
-            .to_str()
-            .ok_or_else(|| anyhow::anyhow!("The executable path is invalid"))?;
+        let exe_str = exe_path.to_str().ok_or_else(|| {
+            anyhow::anyhow!(crate::i18n::t("The executable path is invalid"))
+        })?;
 
         install_nautilus_copy_script(&home, exe_str)?;
         // A fresh install has nothing to paste yet, so the paste affordances
@@ -64,8 +74,19 @@ impl ContextMenu for LinuxMenu {
         let home = home_dir()?;
 
         let scripts_dir = PathBuf::from(&home).join(NAUTILUS_SCRIPTS_DIR);
-        let _ = fs::remove_file(scripts_dir.join(NAUTILUS_COPY_SCRIPT));
-        let _ = fs::remove_file(scripts_dir.join(NAUTILUS_PASTE_SCRIPT));
+        for script in [
+            NAUTILUS_COPY_SCRIPT,
+            NAUTILUS_PASTE_SCRIPT,
+            TURKISH_COPY_SCRIPT,
+            TURKISH_PASTE_SCRIPT,
+        ] {
+            let path = scripts_dir.join(script);
+            if fs::read_to_string(&path)
+                .is_ok_and(|s| s.starts_with("#!/bin/sh\n# mcopy - "))
+            {
+                let _ = fs::remove_file(path);
+            }
+        }
 
         for dir in DOLPHIN_SERVICE_DIRS {
             let _ = fs::remove_file(
@@ -101,6 +122,8 @@ impl ContextMenu for LinuxMenu {
 
         if scripts_dir.join(NAUTILUS_COPY_SCRIPT).exists()
             || scripts_dir.join(NAUTILUS_PASTE_SCRIPT).exists()
+            || scripts_dir.join(TURKISH_COPY_SCRIPT).exists()
+            || scripts_dir.join(TURKISH_PASTE_SCRIPT).exists()
             || dolphin_installed
         {
             return Ok(ContextMenuInstallState::Installed { version: None });
@@ -119,7 +142,7 @@ impl ContextMenu for LinuxMenu {
         }
         let scripts = Path::new(&home).join(NAUTILUS_SCRIPTS_DIR);
         if !executable_matches(
-            &scripts.join(NAUTILUS_COPY_SCRIPT),
+            &scripts.join(script_names().0),
             &copy_script(exe),
         ) {
             return Ok(false);
@@ -127,7 +150,7 @@ impl ContextMenu for LinuxMenu {
         // Paste is optional. A missing paste script is restored from the
         // clipboard immediately after this check, even on a no-op launch.
         let desktop =
-            dolphin_service(exe, scripts.join(NAUTILUS_PASTE_SCRIPT).is_file());
+            dolphin_service(exe, scripts.join(script_names().1).is_file());
         Ok(DOLPHIN_SERVICE_DIRS.iter().all(|dir| {
             let path = Path::new(&home).join(dir).join(DOLPHIN_SERVICE_FILE);
             fs::read_to_string(path).is_ok_and(|entry| entry == desktop)
@@ -195,7 +218,7 @@ fn install_nautilus_copy_script(
     fs::create_dir_all(&scripts_dir)?;
 
     write_executable(
-        &scripts_dir.join(NAUTILUS_COPY_SCRIPT),
+        &scripts_dir.join(script_names().0),
         &copy_script(exe_path),
     )
 }
@@ -222,15 +245,16 @@ fn set_nautilus_paste_present(
     present: bool,
 ) -> anyhow::Result<()> {
     let scripts_dir = PathBuf::from(home).join(NAUTILUS_SCRIPTS_DIR);
-    let script_path = scripts_dir.join(NAUTILUS_PASTE_SCRIPT);
+    let script_path = scripts_dir.join(script_names().1);
 
     if !present {
         match fs::remove_file(&script_path) {
             Ok(()) => Ok(()),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
-            Err(e) => Err(anyhow::anyhow!(
-                "could not hide the Nautilus paste script: {e}"
-            )),
+            Err(e) => Err(anyhow::anyhow!(crate::tf!(
+                "could not hide the Nautilus paste script: {e}",
+                "Nautilus yapıştırma betiği gizlenemedi: {e}"
+            ))),
         }
     } else {
         fs::create_dir_all(&scripts_dir)?;
@@ -301,7 +325,7 @@ fn dolphin_service(exe_path: &str, include_paste: bool) -> String {
          Name={copy_name}\n\
          Icon=edit-copy\n\
          Exec={exe} copy --append --shell -- %F\n",
-        copy_name = escape_desktop_value("Copy with mcopy"),
+        copy_name = escape_desktop_value(crate::i18n::t("Copy with mcopy")),
     );
 
     if include_paste {
@@ -311,7 +335,8 @@ fn dolphin_service(exe_path: &str, include_paste: bool) -> String {
              Name={paste_name}\n\
              Icon=edit-paste\n\
              Exec={exe} paste %d\n",
-            paste_name = escape_desktop_value("Paste with mcopy"),
+            paste_name =
+                escape_desktop_value(crate::i18n::t("Paste with mcopy")),
         ));
     }
 

@@ -116,12 +116,11 @@ pub async fn download_and_install(
 ) -> anyhow::Result<Outcome> {
     use installer::{UpdateInstaller, Updater};
 
-    let asset = info
-        .asset
-        .as_ref()
-        .ok_or_else(|| anyhow::anyhow!("no artifact for this platform"))?;
+    let asset = info.asset.as_ref().ok_or_else(|| {
+        anyhow::anyhow!(crate::i18n::t("no artifact for this platform"))
+    })?;
     let checksums = info.checksums.as_ref().ok_or_else(|| {
-        anyhow::anyhow!("this release publishes no checksums")
+        anyhow::anyhow!(crate::i18n::t("this release publishes no checksums"))
     })?;
 
     let client = github::download_client(github::READ_TIMEOUT)
@@ -159,9 +158,9 @@ async fn download_verified(
     use futures::StreamExt;
     use std::io::Write;
 
-    let dir = destination
-        .parent()
-        .ok_or_else(|| anyhow::anyhow!("missing download directory"))?;
+    let dir = destination.parent().ok_or_else(|| {
+        anyhow::anyhow!(crate::i18n::t("missing download directory"))
+    })?;
     let response = client.get(&asset.url).send().await?.error_for_status()?;
     let mut stream = response.bytes_stream();
     let mut file = tempfile::NamedTempFile::new_in(dir)?;
@@ -191,14 +190,18 @@ async fn verify(
 
     let expected =
         asset::expected_digest(&manifest, asset_name).ok_or_else(|| {
-            anyhow::anyhow!("{asset_name} is not listed in {}", checksums.name)
+            anyhow::anyhow!(crate::tf!(
+                "{asset_name} is not listed in {}",
+                "{asset_name} şu listede bulunamadı: {}",
+                checksums.name
+            ))
         })?;
 
     let actual = asset::digest_of(downloaded)?;
     if actual != expected {
-        anyhow::bail!(
+        anyhow::bail!(crate::i18n::t(
             "the download did not match its published checksum and was discarded"
-        );
+        ));
     }
 
     log_info!("verified {asset_name} against {}", checksums.name);

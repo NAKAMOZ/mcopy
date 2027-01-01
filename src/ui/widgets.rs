@@ -165,7 +165,7 @@ pub fn controls_row(
     extra_button: Option<AnyElement>,
     cancel_button: impl IntoElement,
     primary_button: impl IntoElement,
-) -> impl IntoElement {
+) -> Div {
     let mut row = div().w_full().flex().justify_end().gap_2();
     if let Some(extra) = extra_button {
         row = row.child(extra);
@@ -173,7 +173,7 @@ pub fn controls_row(
     row.child(cancel_button).child(primary_button)
 }
 
-/// A single-line banner under the progress bar.
+/// Scroll long explanations without displacing the controls.
 ///
 /// `tone` lets callers surface an actionable failure reason (see
 /// [`crate::copy::CopyErrorKind`]) in the error color rather than the muted one,
@@ -182,7 +182,7 @@ pub fn message_banner(
     message: String,
     is_error: bool,
     palette: &Palette,
-) -> Div {
+) -> impl IntoElement {
     let color = if is_error {
         palette.error_text
     } else {
@@ -191,9 +191,10 @@ pub fn message_banner(
 
     div()
         .w_full()
-        .h(px(16.))
+        .id("message-banner")
+        .h(px(34.))
         .text_xs()
-        .truncate()
+        .overflow_scroll()
         .text_color(rgb(color))
         .child(message)
 }
@@ -214,7 +215,8 @@ pub fn action_button(
 
     let base = div()
         .id(id)
-        .w(px(ACTION_BUTTON_WIDTH))
+        .min_w(px(ACTION_BUTTON_WIDTH))
+        .px_3()
         .h(px(32.))
         .flex()
         .items_center()
@@ -224,7 +226,7 @@ pub fn action_button(
         .font_family("Inter")
         .text_sm()
         .font_weight(weight)
-        .child(label.to_string());
+        .child(crate::i18n::t(label).to_string());
 
     if disabled {
         base.bg(rgb(palette.disabled_bg))

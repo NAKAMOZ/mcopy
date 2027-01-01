@@ -35,9 +35,9 @@ impl ContextMenu for MacosMenu {
         // Create the Services directory.
         fs::create_dir_all(&services_dir)?;
 
-        let exe_str = exe_path
-            .to_str()
-            .ok_or_else(|| anyhow::anyhow!("The executable path is invalid"))?;
+        let exe_str = exe_path.to_str().ok_or_else(|| {
+            anyhow::anyhow!(crate::i18n::t("The executable path is invalid"))
+        })?;
 
         // mcopy Copy workflow
         create_automator_workflow(
@@ -97,6 +97,14 @@ impl ContextMenu for MacosMenu {
         for (name, action) in
             [(COPY_SERVICE_NAME, "copy"), (PASTE_SERVICE_NAME, "paste")]
         {
+            let plist =
+                workflow_path(&services, name).join("Contents/Info.plist");
+            if !fs::read_to_string(plist)?.contains(&format!(
+                "<string>{}</string>",
+                escape_xml(crate::i18n::t(name))
+            )) {
+                return Ok(false);
+            }
             let path = workflow_path(&services, name)
                 .join("Contents/Resources/document.wflow");
             let command = escape_xml(&workflow_command(exe, action)?);
@@ -194,7 +202,7 @@ fn create_automator_workflow(
 
     fs::create_dir_all(&resources_dir)?;
 
-    let escaped_name = escape_xml(name);
+    let escaped_name = escape_xml(crate::i18n::t(name));
     // Each Service bundle needs its own identifier, scoped under the app's.
     let bundle_identifier = format!("{}.service.{}", crate::APP_ID, action);
 

@@ -17,7 +17,12 @@ use tokio::sync::{mpsc, oneshot};
 /// when the callback itself cancels. Dropping the caller closes the channel.
 struct Worker {
     control: CopyController,
-    reports: mpsc::Sender<(u64, oneshot::Sender<()>)>,
+    reports: mpsc::Sender<(Report, oneshot::Sender<()>)>,
+}
+
+enum Report {
+    Progress(u64),
+    BeforeWrite(usize),
 }
 
 async fn run_io<T: Send + 'static>(
@@ -31,11 +36,18 @@ async fn run_io<T: Send + 'static>(
         reports,
     };
     let job = tokio::task::spawn_blocking(move || work(&worker));
-    while let Some((bytes, ack)) = rx.recv().await {
-        if bytes != 0 {
-            on_chunk(bytes);
+    while let Some((report, ack)) = rx.recv().await {
+        match report {
+            Report::Progress(bytes) => {
+                if bytes != 0 {
+                    on_chunk(bytes);
+                }
+                control.wait_until_resumed().await;
+            },
+            Report::BeforeWrite(n) => {
+                control.pace(n).await;
+            },
         }
-        control.wait_until_resumed().await;
         let _ = ack.send(());
     }
     job.await?
@@ -53,8 +65,12 @@ impl Worker {
         if delta == 0 && !self.control.is_paused() {
             return true;
         }
+        self.report(Report::Progress(delta))
+    }
+
+    fn report(&self, report: Report) -> bool {
         let (ack, rx) = oneshot::channel();
-        self.reports.blocking_send((delta, ack)).is_ok()
+        self.reports.blocking_send((report, ack)).is_ok()
             && rx.blocking_recv().is_ok()
             && !self.cancelled()
     }
@@ -137,7 +153,9 @@ pub(super) fn open_file(
     }
     let file = options.open(path)?;
     if !file.metadata()?.is_file() {
-        return Err(io::Error::other("Expected a regular file"));
+        return Err(io::Error::other(crate::i18n::t(
+            "Expected a regular file",
+        )));
     }
     Ok(file)
 }
@@ -147,7 +165,9 @@ pub(super) fn identity(file: &std::fs::File) -> io::Result<(u64, u64)> {
     use std::os::unix::fs::MetadataExt;
     let m = file.metadata()?;
     if m.nlink() != 1 {
-        return Err(io::Error::other("Stage has other hard links"));
+        return Err(io::Error::other(crate::i18n::t(
+            "Stage has other hard links",
+        )));
     }
     Ok((m.dev(), m.ino()))
 }
@@ -165,7 +185,9 @@ pub(super) fn identity(file: &std::fs::File) -> io::Result<(u64, u64)> {
         return Err(io::Error::last_os_error());
     }
     if info.nNumberOfLinks != 1 {
-        return Err(io::Error::other("Stage has other hard links"));
+        return Err(io::Error::other(crate::i18n::t(
+            "Stage has other hard links",
+        )));
     }
     Ok((
         info.dwVolumeSerialNumber.into(),
@@ -288,18 +310,18 @@ fn transfer(
                 return Ok(None);
             };
             let pending = copy(&mut |buf: &mut Vec<u8>, n| {
-                submit
-                    .send((std::mem::take(buf), n))
-                    .map_err(|_| io::Error::other("Hash worker stopped"))?;
-                *buf = spare
-                    .recv()
-                    .map_err(|_| io::Error::other("Hash worker stopped"))?;
+                submit.send((std::mem::take(buf), n)).map_err(|_| {
+                    io::Error::other(crate::i18n::t("Hash worker stopped"))
+                })?;
+                *buf = spare.recv().map_err(|_| {
+                    io::Error::other(crate::i18n::t("Hash worker stopped"))
+                })?;
                 Ok(())
             })?;
             drop(submit);
-            let hash = task
-                .join()
-                .map_err(|_| io::Error::other("Hash worker failed"))?;
+            let hash = task.join().map_err(|_| {
+                io::Error::other(crate::i18n::t("Hash worker failed"))
+            })?;
             Ok(Some(pending.map(|bytes| (hash, bytes))))
         })?;
         if let Some(result) = result {
@@ -331,6 +353,11 @@ fn write_data(
         let count = remaining.min(buf.len() as u64) as usize;
         let n = input.read(&mut buf[..count])?;
         if n == 0 {
+            return Ok(None);
+        }
+        if worker.control.speed_limit() != 0
+            && !worker.report(Report::BeforeWrite(n))
+        {
             return Ok(None);
         }
         output.write_all(&buf[..n])?;
@@ -426,7 +453,9 @@ fn verify_main(
             let source_result = check_source(buf)?;
             let output_result = match task {
                 Ok(task) => task.join().map_err(|_| {
-                    io::Error::other("Verification worker failed")
+                    io::Error::other(crate::i18n::t(
+                        "Verification worker failed",
+                    ))
                 })?,
                 Err(_) => check_stage(buf),
             };

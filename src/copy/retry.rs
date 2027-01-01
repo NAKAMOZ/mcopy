@@ -60,33 +60,40 @@ impl CopySummary {
             if let Some(expected) = &failure.parent
                 && parent.canonicalize().as_ref().ok() != Some(expected)
             {
-                anyhow::bail!(
+                anyhow::bail!(crate::tf!(
                     "The destination folder changed. Check {} before pasting again.",
+                    "Hedef klasör değişti. Yeniden yapıştırmadan önce kontrol edin: {}",
                     parent.display()
-                );
+                ));
             }
             let refresh = async {
                 let meta = tokio::fs::symlink_metadata(&item.src).await?;
                 if let Ok(output) = canonical_entry(&item.dst)
                     && output == canonical_entry(&item.src)?
                 {
-                    anyhow::bail!("The destination is now the source");
+                    anyhow::bail!(crate::i18n::t(
+                        "The destination is now the source"
+                    ));
                 }
                 if meta.is_dir() && !meta.is_symlink() {
                     if crate::clipboard::try_target_is_inside_sources(
                         parent,
                         std::slice::from_ref(&item.src),
                     )? {
-                        anyhow::bail!("The destination overlaps the source");
+                        anyhow::bail!(crate::i18n::t(
+                            "The destination overlaps the source"
+                        ));
                     }
                     if matches!(item.kind, CopyItemKind::Directory) {
                         return Ok(vec![item.clone()]);
                     }
                     if !matches!(item.kind, CopyItemKind::Unreadable { .. }) {
-                        anyhow::bail!("A file was replaced by a folder");
+                        anyhow::bail!(crate::i18n::t(
+                            "A file was replaced by a folder"
+                        ));
                     }
                 } else if matches!(item.kind, CopyItemKind::Directory) {
-                    anyhow::bail!("The source folder changed");
+                    anyhow::bail!(crate::i18n::t("The source folder changed"));
                 }
                 walk::collect_at(&item.src, item.dst.clone(), meta, control)
                     .await

@@ -13,7 +13,9 @@
 
 pub mod clipboard;
 pub mod copy;
+pub mod i18n;
 pub mod platform;
+pub mod profile;
 pub mod ui;
 #[cfg(not(mcopy_store))]
 pub mod update;

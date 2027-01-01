@@ -32,23 +32,33 @@ impl VolatileReason {
         match self {
             Self::MountedImage => {
                 if cfg!(target_os = "macos") {
-                    "Drag mcopy to your Applications folder, then run it from there."
+                    crate::i18n::t(
+                        "Drag mcopy to your Applications folder, then run it from there.",
+                    )
                 } else {
-                    "Install mcopy with the provided package, then run the installed copy."
+                    crate::i18n::t(
+                        "Install mcopy with the provided package, then run the installed copy.",
+                    )
                 }
             },
             Self::TemporaryDirectory | Self::DownloadDirectory => {
                 if cfg!(target_os = "windows") {
-                    "Run the mcopy installer first, then launch mcopy from the Start menu."
+                    crate::i18n::t(
+                        "Run the mcopy installer first, then launch mcopy from the Start menu.",
+                    )
                 } else if cfg!(target_os = "macos") {
-                    "Drag mcopy to your Applications folder, then run it from there."
+                    crate::i18n::t(
+                        "Drag mcopy to your Applications folder, then run it from there.",
+                    )
                 } else {
-                    "Install the mcopy package first, then launch it from your applications menu."
+                    crate::i18n::t(
+                        "Install the mcopy package first, then launch it from your applications menu.",
+                    )
                 }
             },
-            Self::BuildDirectory => {
-                "Running from a build directory. Install mcopy before registering the menu entries."
-            },
+            Self::BuildDirectory => crate::i18n::t(
+                "Running from a build directory. Install mcopy before registering the menu entries.",
+            ),
         }
     }
 }

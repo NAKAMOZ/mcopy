@@ -220,7 +220,9 @@ async fn prepare_one(
         ConflictAction::Skip => Ok(Some(Branch::Skip)),
         ConflictAction::Overwrite => Err(io::Error::new(
             io::ErrorKind::AlreadyExists,
-            "Cannot replace a file or link with a folder. Choose Skip or Keep Both.",
+            crate::i18n::t(
+                "Cannot replace a file or link with a folder. Choose Skip or Keep Both.",
+            ),
         )),
         ConflictAction::Rename => {
             // Keep a planned sibling named "name - Copy" independent too.
@@ -244,7 +246,7 @@ async fn prepare_one(
                     Err(e) => return Err(e),
                 }
             }
-            Err(io::Error::other("No free copy name"))
+            Err(io::Error::other(crate::i18n::t("No free copy name")))
         },
     }
 }

@@ -63,7 +63,7 @@ pub(super) fn available(dir: &Path) -> io::Result<(Volume, u64)> {
 pub(super) fn notice(control: &CopyController, text: &str) {
     crate::log_warn!("{text}");
     if let Some(report) = &control.space_notice {
-        report(text.to_owned());
+        report(crate::i18n::t(text).to_owned());
     }
 }
 
@@ -80,7 +80,7 @@ impl Budget {
     fn shortage(&self) -> Option<ItemOutcome> {
         (self.required > self.available).then(|| ItemOutcome::Failed(
             CopyErrorKind::NoSpace,
-            format!("Not enough free space. Estimated {} bytes needed, {} available.", self.required,self.available)
+            crate::tf!("Not enough free space. Estimated {} bytes needed, {} available.", "Yeterli boş alan yok. Tahmini gereken alan {} bayt, kullanılabilir alan {} bayt.", self.required,self.available)
         ))
     }
 }

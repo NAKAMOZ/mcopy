@@ -73,7 +73,7 @@ fn directory() -> Result<PathBuf> {
     let base = crate::platform::store::data_dir();
     #[cfg(not(mcopy_store))]
     let base = dirs::data_local_dir()
-        .context("Cannot locate private app data")?
+        .context(crate::i18n::t("Cannot locate private app data"))?
         .join("mcopy");
     Ok(base.join("recovery-v1"))
 }
@@ -101,16 +101,24 @@ async fn stamp(path: &Path, c: &CopyController) -> Result<Option<Stamp>> {
     };
     ensure!(
         meta.is_file(),
-        "Expected regular file at {}",
-        path.display()
+        crate::tf!(
+            "Expected regular file at {}",
+            "Normal bir dosya bekleniyordu: {}",
+            path.display()
+        )
     );
     #[cfg(windows)]
     ensure!(
         super::streams::names(path).await?.is_empty(),
-        "Resumable copies cannot checkpoint named streams. Use a direct copy for {}",
-        path.display()
+        crate::tf!(
+            "Resumable copies cannot checkpoint named streams. Use a direct copy for {}",
+            "Adlandırılmış akışlar kurtarma kaydına eklenemez. Doğrudan kopyalayın: {}",
+            path.display()
+        )
     );
-    let hash = digest(path, c).await?.context("Copy cancelled")?;
+    let hash = digest(path, c)
+        .await?
+        .context(crate::i18n::t("Copy cancelled"))?;
     Ok(Some(Stamp {
         size: meta.len(),
         modified: meta.modified()?,
@@ -132,19 +140,19 @@ impl Partial {
                 && item
                     .dst
                     .parent()
-                    .context("Missing parent")?
+                    .context(crate::i18n::t("Missing parent"))?
                     .canonicalize()?
                     == item.parent,
-            "Unsafe temporary path"
+            crate::i18n::t("Unsafe temporary path")
         );
         ensure!(
             self.path.symlink_metadata()?.is_file(),
-            "Temporary file was replaced"
+            crate::i18n::t("Temporary file was replaced")
         );
         let file = open_file(&self.path, writable)?;
         ensure!(
             identity(&file)? == self.identity,
-            "Temporary file identity changed"
+            crate::i18n::t("Temporary file identity changed")
         );
         Ok(file)
     }
@@ -158,7 +166,7 @@ impl Recovery {
         let store = ClipboardStore::at(dir.clone());
         let lock = store
             .try_lock_paste()?
-            .context("Another resumable copy is active")?;
+            .context(crate::i18n::t("Another resumable copy is active"))?;
         Ok(Self { dir, _lock: lock })
     }
 
@@ -169,7 +177,7 @@ impl Recovery {
     fn load(&self) -> Result<(Plan, Cursor)> {
         let plan: Plan = serde_json::from_reader(
             fs::File::open(self.dir.join("plan.json"))
-                .context("No interrupted copy")?,
+                .context(crate::i18n::t("No interrupted copy"))?,
         )?;
         let cursor: Cursor = serde_json::from_reader(fs::File::open(
             self.dir.join("cursor.json"),
@@ -177,15 +185,16 @@ impl Recovery {
         ensure!(
             cursor.done <= plan.files.len()
                 && (cursor.stage.is_none() || cursor.done < plan.files.len()),
-            "Invalid recovery cursor"
+            crate::i18n::t("Invalid recovery cursor")
         );
         Ok((plan, cursor))
     }
 
     pub fn description(&self) -> Result<String> {
         let (plan, cursor) = self.load()?;
-        Ok(format!(
+        Ok(crate::tf!(
             "{} → {} ({} of {} files complete)",
+            "{} → {} ({}/{} dosya tamamlandı)",
             plan.root.display(),
             plan.target.display(),
             cursor.done,
@@ -234,11 +243,15 @@ impl Recovery {
     ) -> Result<()> {
         ensure!(
             !self.dir.join("plan.json").try_exists()?,
-            "An interrupted copy exists. Use mcopy recover resume, restart or discard."
+            crate::i18n::t(
+                "An interrupted copy exists. Use mcopy recover resume, restart or discard."
+            )
         );
         ensure!(
             policy != ConflictPolicy::Ask,
-            "Select a fixed conflict policy for resumable copies"
+            crate::i18n::t(
+                "Select a fixed conflict policy for resumable copies"
+            )
         );
         let root = std::path::absolute(root)?;
         let target = target.canonicalize()?;
@@ -247,23 +260,24 @@ impl Recovery {
                 &target,
                 std::slice::from_ref(&root)
             )?,
-            "Destination overlaps source"
+            crate::i18n::t("Destination overlaps source")
         );
         let state = self.dir.canonicalize()?;
         ensure!(
             !state.starts_with(root.canonicalize()?)
                 && !target.starts_with(&state),
-            "Recovery data overlaps this copy"
+            crate::i18n::t("Recovery data overlaps this copy")
         );
         let items =
             super::collect_files_with_control(&root, &target, c).await?;
         for item in &items {
             match &item.kind {
                 CopyItemKind::File | CopyItemKind::Directory => {},
-                CopyItemKind::Symlink { .. } => bail!(
+                CopyItemKind::Symlink { .. } => bail!(crate::tf!(
                     "Resumable copies require regular files and folders. Link at {}",
+                    "Sürdürülebilir kopyalama yalnızca normal dosya ve klasörleri destekler. Bağlantı: {}",
                     item.src.display()
-                ),
+                )),
                 CopyItemKind::Unreadable { message, .. } => {
                     bail!("{}: {message}", item.src.display())
                 },
@@ -294,7 +308,9 @@ impl Recovery {
                 Some(ItemOutcome::Failed(_, message)) => {
                     bail!("{}: {message}", item.dst.display())
                 },
-                Some(ItemOutcome::Cancelled) => bail!("Copy cancelled"),
+                Some(ItemOutcome::Cancelled) => {
+                    bail!(crate::i18n::t("Copy cancelled"))
+                },
                 _ => {},
             }
             if item.kind == CopyItemKind::Directory {
@@ -315,20 +331,21 @@ impl Recovery {
                                     !names.contains(path)
                                         && path.symlink_metadata().is_err()
                                 })
-                                .context("No free copy name")?;
+                                .context(crate::i18n::t("No free copy name"))?;
                         item.dst = next;
                         names.insert(item.dst.clone());
                     },
                     _ => {},
                 }
             }
-            let source =
-                stamp(&item.src, c).await?.context("Source disappeared")?;
+            let source = stamp(&item.src, c)
+                .await?
+                .context(crate::i18n::t("Source disappeared"))?;
             let original = stamp(&item.dst, c).await?;
             let parent = item
                 .dst
                 .parent()
-                .context("Destination parent missing")?
+                .context(crate::i18n::t("Destination parent missing"))?
                 .canonicalize()?;
             plan.files.push(Entry {
                 src: item.src,
@@ -338,11 +355,14 @@ impl Recovery {
                 original,
             });
         }
-        ensure!(!c.is_cancelled(), "Copy cancelled");
+        ensure!(!c.is_cancelled(), crate::i18n::t("Copy cancelled"));
         if skipped > 0 {
             space::notice(
                 c,
-                &format!("{skipped} skipped items were not verified."),
+                &crate::tf!(
+                    "{skipped} skipped items were not verified.",
+                    "Atlanan {skipped} öğe doğrulanmadı."
+                ),
             );
         }
         let cursor = Cursor::default();
@@ -377,23 +397,29 @@ impl Recovery {
             ensure!(
                 dir.symlink_metadata()?.is_dir()
                     && dir.canonicalize()? == *expected,
-                "Destination directory changed: {}",
-                dir.display()
+                crate::tf!(
+                    "Destination directory changed: {}",
+                    "Hedef klasör değişti: {}",
+                    dir.display()
+                )
             );
         }
         for (index, item) in plan.files.iter().enumerate() {
             ensure!(
                 item.dst
                     .parent()
-                    .context("Missing parent")?
+                    .context(crate::i18n::t("Missing parent"))?
                     .canonicalize()?
                     == item.parent,
-                "Destination directory changed"
+                crate::i18n::t("Destination directory changed")
             );
             ensure!(
                 stamp(&item.src, c).await?.as_ref() == Some(&item.source),
-                "Source changed: {}",
-                item.src.display()
+                crate::tf!(
+                    "Source changed: {}",
+                    "Kaynak değişti: {}",
+                    item.src.display()
+                )
             );
             let dst = stamp(&item.dst, c).await?;
             let published =
@@ -401,8 +427,11 @@ impl Recovery {
             if index < cursor.done {
                 ensure!(
                     published,
-                    "Completed destination changed: {}",
-                    item.dst.display()
+                    crate::tf!(
+                        "Completed destination changed: {}",
+                        "Tamamlanan hedef değişti: {}",
+                        item.dst.display()
+                    )
                 );
                 continue;
             }
@@ -419,17 +448,26 @@ impl Recovery {
             }
             ensure!(
                 dst == item.original,
-                "Destination changed: {}",
-                item.dst.display()
+                crate::tf!(
+                    "Destination changed: {}",
+                    "Hedef değişti: {}",
+                    item.dst.display()
+                )
             );
             let offset = cursor.stage.as_ref().map_or(0, |s| s.offset);
-            ensure!(offset <= item.source.size, "Invalid recovery offset");
+            ensure!(
+                offset <= item.source.size,
+                crate::i18n::t("Invalid recovery offset")
+            );
             let remaining = item.source.size - offset;
             match space::available(&item.parent) {
                 Ok((_, free)) => ensure!(
                     remaining <= free,
-                    "Not enough free space for {}",
-                    item.dst.display()
+                    crate::tf!(
+                        "Not enough free space for {}",
+                        "Yeterli boş alan yok: {}",
+                        item.dst.display()
+                    )
                 ),
                 Err(_) => space::notice(c, space::UNKNOWN),
             }
@@ -454,14 +492,17 @@ impl Recovery {
             let mut hash = Sha256::new();
             let mut prefix = (&mut out).take(offset);
             while prefix.limit() > 0 {
-                ensure!(c.wait_until_resumed().await, "Copy cancelled");
+                ensure!(
+                    c.wait_until_resumed().await,
+                    crate::i18n::t("Copy cancelled")
+                );
                 let n = prefix.read(&mut buf).await?;
-                ensure!(n > 0, "Temporary file truncated");
+                ensure!(n > 0, crate::i18n::t("Temporary file truncated"));
                 hash.update(&buf[..n]);
             }
             ensure!(
                 Hash::from(hash.clone().finalize()) == stage.hash,
-                "Temporary file changed"
+                crate::i18n::t("Temporary file changed")
             );
             // An uncommitted tail may have been buffered at process death.
             out.set_len(offset).await?;
@@ -487,12 +528,16 @@ impl Recovery {
             };
             report(ProgressPhase::Started, offset);
             while written < item.source.size {
-                ensure!(c.wait_until_resumed().await, "Copy cancelled");
+                ensure!(
+                    c.wait_until_resumed().await,
+                    crate::i18n::t("Copy cancelled")
+                );
                 let n = input.read(&mut buf).await?;
                 ensure!(
                     n > 0 && written + n as u64 <= item.source.size,
-                    "Source changed"
+                    crate::i18n::t("Source changed")
                 );
+                ensure!(c.pace(n).await, crate::i18n::t("Copy cancelled"));
                 out.write_all(&buf[..n]).await?;
                 hash.update(&buf[..n]);
                 written += n as u64;
@@ -511,24 +556,33 @@ impl Recovery {
                 Hash::from(hash.finalize()) == item.source.hash
                     && stamp(&item.src, c).await?.as_ref()
                         == Some(&item.source),
-                "Source changed: {}",
-                item.src.display()
+                crate::tf!(
+                    "Source changed: {}",
+                    "Kaynak değişti: {}",
+                    item.src.display()
+                )
             );
             ensure!(
                 digest(&path, c).await? == Some(item.source.hash),
-                "Output verification failed"
+                crate::i18n::t("Output verification failed")
             );
             #[cfg(windows)]
             ensure!(
                 super::streams::names(&path).await?.is_empty(),
-                "Unexpected named stream on temporary file"
+                crate::i18n::t("Unexpected named stream on temporary file")
             );
             ensure!(
                 stamp(&item.dst, c).await? == item.original,
-                "Destination changed: {}",
-                item.dst.display()
+                crate::tf!(
+                    "Destination changed: {}",
+                    "Hedef değişti: {}",
+                    item.dst.display()
+                )
             );
-            ensure!(c.wait_until_resumed().await, "Copy cancelled");
+            ensure!(
+                c.wait_until_resumed().await,
+                crate::i18n::t("Copy cancelled")
+            );
             let file = out.into_std().await;
             drop(cursor.stage.as_ref().unwrap().open(item, false)?);
 

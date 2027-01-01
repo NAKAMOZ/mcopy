@@ -18,6 +18,32 @@ sync may have access to that text depending on your Windows settings.
 A successful paste consumes the selection. Use `mcopy clear` to clear the
 active selection manually. Manage clipboard history separately in Windows.
 
+Each waiting Paste keeps its source paths, target and conflict decisions in
+the running process. Local queue files contain temporary job identifiers
+and their order. Removing a waiting job releases its ticket. If a process
+exits unexpectedly, the next queue operation drops stale identifiers.
+
+## Preferences and optional history
+
+The app stores language, speed limit, output verification and history
+preferences in the user's local `settings.json`. Use `mcopy settings` to
+inspect them or `mcopy settings reset` to restore defaults. The Explorer
+extension reads the language preference to display menu labels.
+
+Copy history is **off by default**. Enable it with `mcopy history on` or
+use `--history` for a single transfer. The local `history.json` records
+the time in UTC, operation type, elapsed milliseconds and whether the
+command succeeded. It contains no filenames, paths, file contents or error
+text. Reading or adding entries removes records aged 30 days or more and
+keeps at most the latest 100. Until the next read or write, older entries
+may remain on disk.
+
+Use `mcopy history` to review entries, `mcopy history off` to stop adding
+them, `--no-history` to skip one transfer and `mcopy history clear` to
+delete all entries. Resetting preferences leaves saved history in place.
+Clearing history leaves files, the clipboard, active and waiting copies,
+recovery records and diagnostic logs untouched.
+
 ## Optional recovery
 
 Direct copies started with `--resumable` store source and destination paths,

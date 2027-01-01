@@ -74,7 +74,7 @@ fn direct_copy_rejects_nested_destinations_before_writing() {
 fn assert_partial_copy_fails(src: &std::path::Path, dst: &std::path::Path) {
     for silent in [false, true] {
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_mcopy"));
-        cmd.arg(src).arg(dst);
+        cmd.args(["--language", "en"]).arg(src).arg(dst);
         if silent {
             cmd.arg("--no-progress");
         }

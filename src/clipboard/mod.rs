@@ -8,7 +8,10 @@
 
 #[cfg(test)]
 mod link_tests;
+mod queue;
 mod state;
+
+pub use queue::{QueueMove, QueuePosition, WaitingPaste};
 
 use crate::platform;
 use crate::util::path::{
@@ -39,15 +42,15 @@ pub enum PasteRefusal {
 impl PasteRefusal {
     pub fn message(&self) -> &'static str {
         match self {
-            Self::NothingToPaste => {
-                "Nothing to paste. Use \"Copy with mcopy\" first."
-            },
-            Self::LockFailed => {
-                "Cannot open the paste lock. Check the mcopy data folder permissions."
-            },
-            Self::AlreadyRunning => {
-                "A paste is already in progress. Wait for it to finish."
-            },
+            Self::NothingToPaste => crate::i18n::t(
+                "Nothing to paste. Use \"Copy with mcopy\" first.",
+            ),
+            Self::LockFailed => crate::i18n::t(
+                "Cannot open the paste lock. Check the mcopy data folder permissions.",
+            ),
+            Self::AlreadyRunning => crate::i18n::t(
+                "A paste is already in progress. Wait for it to finish.",
+            ),
         }
     }
 }
@@ -58,7 +61,7 @@ pub fn copy_paths_to_clipboard(paths: &[PathBuf]) -> anyhow::Result<()> {
     let resolved = resolve_paths(paths);
 
     if resolved.is_empty() {
-        anyhow::bail!("No valid file paths were found to copy");
+        anyhow::bail!(crate::i18n::t("No valid file paths were found to copy"));
     }
 
     let state = store.store(&resolved)?;
@@ -76,7 +79,9 @@ pub fn append_paths_to_clipboard(paths: &[PathBuf]) -> anyhow::Result<()> {
     let resolved = resolve_paths(paths);
 
     if resolved.is_empty() {
-        anyhow::bail!("No valid file paths were found to append");
+        anyhow::bail!(crate::i18n::t(
+            "No valid file paths were found to append"
+        ));
     }
 
     let state = store.append(&resolved, SESSION_WINDOW)?;

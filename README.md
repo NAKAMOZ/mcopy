@@ -132,6 +132,13 @@ progress window opens showing the current file, an overall counter, and Pause an
 Cancel controls. It appears in the taskbar, Dock or window switcher, so you can
 minimize it and come back to it during a long copy.
 
+Each new Paste gets its own window and keeps the selection, destination and
+conflict policy from when you started it. One paste runs at a time. A
+**Queued** window shows the job's position among waiting jobs. Choose
+**Move up**, **Move down** or **Remove** there. **Pause**, **Resume** and
+**Cancel** affect only the active window. If a job needs a decision, resolve
+the prompt or close the job before the next one starts.
+
 Direct copies, including `--stream`, use **Copy + verify** by default.
 For Paste, choose **Copy + verify** or use `mcopy paste backup --verify`
 to skip the prompt. mcopy writes each regular file to a temporary sibling,
@@ -180,6 +187,18 @@ If a consistency check fails, inspect the files before restarting.
 Set `-j 4` to share four workers across all source scans, directory preparation
 and transfers. Automatic mode samples small-file throughput on the current
 destination. A worker can have both a source and a destination file open.
+
+`--limit 8` caps all workers in one job at a combined 8 MiB/s (one MiB is
+1,048,576 bytes). Use a whole number or `--limit 0` for unlimited speed.
+The limit covers data written by direct, streaming, resumable and clipboard
+copies, including Windows named streams. Scanning and verification reads
+are outside the limit.
+
+In a Paste window, click the **down arrow** at the bottom right to show
+the speed controls, even while the job is queued. **−** starts at 8 MiB/s
+when unlimited, then halves the limit down to 1. **+** doubles it and
+**Unlimited** removes it. Click the **up arrow** to hide the controls.
+The selected limit stays in effect for that job only.
 
 Use `mcopy photos backup --stream` for a large tree. Direct copies in this
 mode scan up to 128 entries at a time, display a running count and check
@@ -232,6 +251,12 @@ mcopy is usable from a terminal as well as from the file manager.
 | `mcopy <src> <dst> --stream` | Scan and copy in bounded batches |
 | `mcopy <src> <dst> --resumable` | Save a verified job for recovery |
 | `mcopy recover <resume\|restart\|discard>` | Act on an interrupted job |
+| `mcopy settings [show]` | Show saved preferences, including whether history records paths |
+| `mcopy settings set <options>` | Save the supplied preferences for this user |
+| `mcopy settings reset` | Restore defaults while keeping existing history |
+| `mcopy history [show]` | List recent local results, newest first |
+| `mcopy history on` / `mcopy history off` | Enable or stop recording |
+| `mcopy history clear` | Delete saved results, leaving the selection, jobs and files intact |
 
 The Store build omits manual shell commands. On standalone builds, `install`
 and `uninstall` remain aliases for `shell-install` and `shell-uninstall`.
@@ -259,6 +284,43 @@ if one selected item could overwrite another selected source.
 mcopy paste Downloads --on-conflict rename
 mcopy photos backup --on-conflict skip --no-progress
 ```
+
+### Language, preferences and history
+
+```sh
+mcopy settings set --language tr --limit 8 --verify
+mcopy photos backup --language en --limit 0 --no-verify --no-history
+mcopy settings show
+mcopy history on
+mcopy history
+mcopy history off
+mcopy history clear
+mcopy settings reset
+```
+
+Command options override saved choices for one invocation. Only
+`settings set`, `settings reset` and `history on/off` change preferences.
+Missing values use defaults. Unreadable, damaged or unsupported settings
+fall back to defaults and remain untouched until you save or reset.
+
+- `--language auto` follows the system locale. Turkish (`tr`) and English
+  (`en`) are available. English is the fallback. Commands and options keep
+  their spelling. After saving a language, launch the standalone app once
+  without arguments to refresh the file manager menus.
+- The initial speed is unlimited. `--verify` enables output verification
+  and `--no-verify` skips the optional main output reread. By default direct
+  copies verify and Paste asks. Resumable transfers always verify.
+- History is off by default. `--history` and `--no-history` override it for
+  one copy. Each entry holds the UTC time, operation, elapsed time and
+  result. It contains no paths. Viewing or adding entries prunes records
+  older than 30 days and keeps at most 100. Turning history off keeps
+  earlier records until cleared or expired. Diagnostic logs are separate
+  and can include paths. See the [privacy notice](docs/PRIVACY.md).
+
+`settings.json` and `history.json` live under the user's local application
+data in `mcopy` (Store LocalState, Windows LocalAppData, macOS Application
+Support or Linux XDG data home). An absolute `MCOPY_PROFILE_DIR` selects a
+separate directory for these two files when testing the CLI.
 
 ## How It Works
 
@@ -305,8 +367,10 @@ the selection cannot be cleared, the window reports the cleanup error and the
 command exits with a nonzero code. The Paste entries stay visible while a
 selection remains. Use `mcopy clear` to retry cleanup without copying again.
 
-Concurrent pastes are prevented by a lock: a second paste started while one is
-running is refused. The operating system releases the lock on process exit.
+The queue stores only temporary ticket identifiers. Each window owns its
+paths and decisions in memory. The operating system releases its locks on
+process exit. A waiting job disappears when its process exits. Use
+`--resumable` for a direct copy that must survive an interruption.
 
 ### Concurrency
 

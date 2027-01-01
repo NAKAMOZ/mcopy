@@ -66,7 +66,7 @@ pub(super) async fn metadata(
     while let Some(chunk) = response.chunk().await? {
         anyhow::ensure!(
             chunk.len() <= LIMIT - body.len(),
-            "Update metadata too large"
+            crate::i18n::t("Update metadata too large")
         );
         body.extend_from_slice(&chunk);
     }

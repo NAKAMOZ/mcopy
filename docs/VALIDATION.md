@@ -88,13 +88,34 @@ a session without a portal will report light mode and stay there.
 | 16  | Alt-Tab / Cmd-Tab reaches it                                        | ☐       | ☐     | ☐     |
 | 17  | Clicking it in the taskbar focuses it                               | ☐       | ☐     | ☐     |
 | 18  | It is configured as a normal, minimizable window                    | auto    | auto  | auto  |
-| 19  | Pause and Resume actually stop and restart the queue                | ☐       | ☐     | ☐     |
-| 20  | Cancel stops the queue and the window reports "Cancelled"           | ☐       | ☐     | ☐     |
+| 19  | Pause and Resume stop and restart the active paste                  | ☐       | ☐     | ☐     |
+| 20  | Cancel stops only the active paste and shows "Cancelled"            | ☐       | ☐     | ☐     |
 | 21  | A clean copy closes the window automatically                        | ☐       | ☐     | ☐     |
 | 22  | A copy with failures leaves the window open with the reason visible | auto    | auto  | auto  |
 
 Use a large enough source tree that the copy lasts several seconds; a copy that
 finishes instantly cannot demonstrate rows 14–20.
+
+Use a disposable profile and run the following checks in both English and
+Turkish. Start with a 32 MiB file, set a 1 MiB/s limit and queue two more
+pastes with different selections and destinations. Move the last one up
+and remove the middle job. Check that its target was never created. Pause
+the first paste, change its limit, resume and switch to unlimited. Verify
+the first and third outputs and check that a newer clipboard selection
+survived. Repeat with a name conflict, long paths and Turkish characters.
+
+In both the queued and active windows, check that the speed controls start
+hidden. Click the bottom-right arrow. The window should expand downward
+without moving the main buttons. Change the limit, collapse the panel and
+open it again. Confirm the same value is shown. Click again during the
+animation to check that it reverses smoothly.
+
+Save preferences with `mcopy settings set --language tr --limit 8 --verify`
+and relaunch. Confirm the standalone menus are refreshed. Check that a
+single `--language en --limit 0` copy leaves saved preferences intact.
+Enable history, copy, disable history and copy again. Only the first result
+should appear and no paths should be present. Clear history while a job
+is waiting and verify that the queue and files are unchanged.
 
 ## Updates
 
@@ -145,7 +166,7 @@ any directory whose ACL denies write.
 | 43  | A failed paste keeps the entry                               | auto    | auto  | auto  |
 | 44  | Reboot after a successful paste: the entry stays hidden      | ☐       | n/a   | ☐     |
 | 45  | Only a new copy brings the entry back                        | auto    | auto  | auto  |
-| 46  | Two rapid pastes: the second reports "already in progress"   | auto    | auto  | auto  |
+| 46  | Two rapid pastes run one at a time in queue order            | auto    | auto  | auto  |
 | 47  | Multi-select copy of several files produces one session      | auto    | auto  | auto  |
 | 48  | Pasting into a drive root (`D:\`) works                      | ☐       | —     | —     |
 | 49  | macOS: Paste with nothing copied shows "Nothing to paste"    | —       | ☐     | —     |
