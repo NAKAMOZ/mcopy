@@ -186,11 +186,20 @@ jobs:
 
       - name: Save MSIX for Partner Center
         if: matrix.name == 'windows'
+        id: store
         uses: actions/upload-artifact@v7
         with:
           name: partner-center-msix
           path: dist/store/*.msix
           if-no-files-found: error
+          retention-days: 90
+
+      - name: Link MSIX in the run summary
+        if: matrix.name == 'windows'
+        shell: bash
+        env:
+          MSIX_URL: ${{ steps.store.outputs.artifact-url }}
+        run: echo "### [Download MSIX for Partner Center]($MSIX_URL)" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Build (release)
         if: matrix.name == 'linux' || env.STANDALONE_WINDOWS == 'true'
@@ -358,6 +367,31 @@ jobs:
     needs: [release-context, build]
     runs-on: ubuntu-latest
     steps:
+      # A partial rerun can reuse the Windows job from an earlier attempt.
+      # Keep the original download valid and show the package on this attempt too.
+      - name: Retrieve the Windows MSIX on reruns
+        if: github.run_attempt != '1'
+        uses: actions/download-artifact@v8
+        with:
+          name: partner-center-msix
+          path: ${{ runner.temp }}/store-msix
+
+      - name: Attach MSIX to this attempt
+        if: github.run_attempt != '1'
+        id: retry-store
+        uses: actions/upload-artifact@v7
+        with:
+          name: partner-center-msix-attempt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/store-msix/*.msix
+          if-no-files-found: error
+          retention-days: 90
+
+      - name: Link MSIX in the rerun summary
+        if: github.run_attempt != '1'
+        env:
+          MSIX_URL: ${{ steps.retry-store.outputs.artifact-url }}
+        run: echo "### [Download MSIX for Partner Center]($MSIX_URL)" >> "$GITHUB_STEP_SUMMARY"
+
       - uses: actions/checkout@v7
         with:
           ref: ${{ needs.release-context.outputs.checkout_ref }}

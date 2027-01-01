@@ -14,8 +14,13 @@ cargo test --locked --features microsoft-store
 .\scripts\package-store.ps1
 ```
 
-Upload the **.msix** from `dist\store`. A tag build also saves it in the
-**partner-center-msix** GitHub Actions artifact. Extract the ZIP first.
+Upload the **.msix** from `dist\store` or download it from the
+[release workflow](https://github.com/NAKAMOZ/mcopy/actions/workflows/release.yml).
+Open the run and select **Download MSIX for Partner Center** in the summary
+or **partner-center-msix** under **Artifacts**. On a rerun, the publish job
+also saves **partner-center-msix-attempt-N** for the current attempt.
+Artifacts are retained for 90 days. Extract the ZIP before uploading.
+The unsigned MSIX stays out of GitHub Release assets.
 This package is unsigned for Store submission. Microsoft signs it after
 certification. Keep local certificates, Inno Setup and the separate sparse
 package out of this process.
