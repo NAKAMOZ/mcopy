@@ -4,6 +4,12 @@ All notable user-facing changes to this project are documented in this file.
 
 ## [Unreleased]
 
+## [1.1.0] - 2027-01-01
+
+Queue transfers, limit their combined speed and retry only the items that
+failed. The interface now supports 21 languages, and verified direct copies
+can resume after an interruption.
+
 ### Added
 
 - Queue Paste windows, move a waiting job up or down, or remove it without
@@ -18,11 +24,9 @@ All notable user-facing changes to this project are documented in this file.
   clear it without saving file paths.
 - Save language, speed, verification and history with `mcopy settings set`.
   View or reset preferences and override them for individual transfers.
-
 - Inspect failed paths in the progress window and retry just those items.
 - Choose **Copy + verify** or pass `--verify` to check SHA-256 before
   publishing a file. A mismatch leaves existing content intact.
-
 - Start a verified direct copy with `--resumable` and choose Resume,
   Restart or Discard on the next launch.
 - Check available destination space and report incomplete estimates.
@@ -32,6 +36,8 @@ All notable user-facing changes to this project are documented in this file.
 
 ### Fixed
 
+- Detect changes to the source or destination during a copy and avoid
+  overwriting concurrent edits.
 - Repair missing file manager entries and stale executable paths on standalone
   launches, keeping Paste available for pending selections.
 - Let slow update downloads finish while data keeps arriving. Discard incomplete

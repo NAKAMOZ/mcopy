@@ -79,6 +79,18 @@
   <content_rating type="oars-1.1" />
 
   <releases>
+    <release version="1.1.0" date="2027-01-01">
+      <description>
+        <p>Queue transfers and save your preferred language and copy settings.</p>
+        <ul>
+          <li>Reorder waiting transfers and limit their combined speed</li>
+          <li>Verify copied files and retry only the items that failed</li>
+          <li>Resume interrupted direct copies from a saved checkpoint</li>
+          <li>Choose from 21 interface languages</li>
+        </ul>
+      </description>
+      <url type="details">https://github.com/NAKAMOZ/mcopy/releases/tag/v1.1.0</url>
+    </release>
     <release version="1.0.0" date="2026-12-27">
       <description>
         <p>Choose how to handle existing files and track large copies in real time.</p>
