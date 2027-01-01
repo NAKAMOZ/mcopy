@@ -7,6 +7,7 @@
 #include <memory>
 #include <string>
 #include <string_view>
+#include "MenuLabels.h"
 
 using namespace Microsoft::WRL;
 extern "C" IMAGE_DOS_HEADER __ImageBase;
@@ -88,7 +89,10 @@ public:
         return site->QueryInterface(iid, result);
     }
     IFACEMETHODIMP GetTitle(IShellItemArray*, PWSTR* title) override try {
-        bool turkish = PRIMARYLANGID(GetUserDefaultUILanguage()) == LANG_TURKISH;
+        auto language = GetUserDefaultUILanguage();
+        const auto titleFor = [&](const MenuLabels& row) {
+            return SHStrDupW(verb == Verb::Copy ? row.copy : row.paste, title);
+        };
 #ifdef MCOPY_STORE_FAMILY
         // Read only the language from the compact settings written by mcopy.
         // Explorer can be hosted outside the package's application identity.
@@ -106,11 +110,7 @@ public:
                 DWORD count = 0;
                 BOOL ok = ReadFile(file, bytes, sizeof(bytes), &count, nullptr);
                 CloseHandle(file);
-                if (ok) {
-                    std::string_view json(bytes, count);
-                    if (json.find("\"language\":\"tr\"") != json.npos) turkish = true;
-                    if (json.find("\"language\":\"en\"") != json.npos) turkish = false;
-                }
+                if (ok) return titleFor(menuLabels(std::string_view(bytes, count), language));
             }
         }
 #else
@@ -122,9 +122,7 @@ public:
         if (RegGetValueW(HKEY_CURRENT_USER, key, nullptr, RRF_RT_REG_SZ, nullptr,
                 label, &size) == ERROR_SUCCESS && label[0]) return SHStrDupW(label, title);
 #endif
-        if (turkish)
-            return SHStrDupW(verb == Verb::Copy ? L"mcopy ile kopyala" : L"mcopy ile yap\u0131\u015ft\u0131r", title);
-        return SHStrDupW(verb == Verb::Copy ? L"Copy with mcopy" : L"Paste with mcopy", title);
+        return titleFor(menuLabels({}, language));
     } catch (...) { return E_OUTOFMEMORY; }
     IFACEMETHODIMP GetIcon(IShellItemArray*, PWSTR* icon) override try {
         std::wstring exe;

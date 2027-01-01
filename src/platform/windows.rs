@@ -142,9 +142,8 @@ impl WindowsMenu {
         ])
         .output()?;
         if !output.status.success() {
-            anyhow::bail!(crate::tf!(
+            anyhow::bail!(tf!(
                 "AppX deployment failed ({}): {}",
-                "AppX kurulumu başarısız oldu ({}): {}",
                 output.status,
                 String::from_utf8_lossy(&output.stderr).trim()
             ));
@@ -333,10 +332,7 @@ pub fn uninstall_all_users() -> anyhow::Result<()> {
     for path in LEGACY_HKLM_PATHS {
         let (base_path, menu_name) =
             path.rsplit_once('\\').ok_or_else(|| {
-                anyhow::anyhow!(crate::tf!(
-                    "Invalid menu path: {path}",
-                    "Geçersiz menü yolu: {path}"
-                ))
+                anyhow::anyhow!(tf!("Invalid menu path: {path}", path = path))
             })?;
 
         match hklm.open_subkey_with_flags(base_path, KEY_WRITE) {
@@ -344,26 +340,28 @@ pub fn uninstall_all_users() -> anyhow::Result<()> {
                 Ok(()) => {},
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => {},
                 Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
-                    anyhow::bail!(crate::tf!(
+                    anyhow::bail!(tf!(
                         "Administrator rights are required to remove the machine-wide entry at {path}.",
-                        "Sistem genelindeki {path} kaydını kaldırmak için yönetici hakları gerekiyor."
+                        path = path
                     ))
                 },
-                Err(e) => anyhow::bail!(crate::tf!(
+                Err(e) => anyhow::bail!(tf!(
                     "could not remove {path}: {e}",
-                    "{path} kaldırılamadı: {e}"
+                    path = path,
+                    e = e
                 )),
             },
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {},
             Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
-                anyhow::bail!(crate::tf!(
+                anyhow::bail!(tf!(
                     "Administrator rights are required to remove the machine-wide entry at {path}.",
-                    "Sistem genelindeki {path} kaydını kaldırmak için yönetici hakları gerekiyor."
+                    path = path
                 ))
             },
-            Err(e) => anyhow::bail!(crate::tf!(
+            Err(e) => anyhow::bail!(tf!(
                 "could not open {path}: {e}",
-                "{path} açılamadı: {e}"
+                path = path,
+                e = e
             )),
         }
     }
@@ -399,11 +397,7 @@ fn install_entry(
 fn delete_entry(root: &RegKey, entry: &MenuEntry) -> anyhow::Result<()> {
     let (base_path, menu_name) =
         entry.path.rsplit_once('\\').ok_or_else(|| {
-            anyhow::anyhow!(crate::tf!(
-                "Invalid menu path: {}",
-                "Geçersiz menü yolu: {}",
-                entry.path
-            ))
+            anyhow::anyhow!(tf!("Invalid menu path: {}", entry.path))
         })?;
     delete_menu_entry(root, base_path, menu_name)
 }
@@ -431,18 +425,10 @@ fn delete_menu_entry(
         Ok(key) => match key.delete_subkey_all(menu_name) {
             Ok(_) => Ok(()),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
-            Err(e) => Err(anyhow::anyhow!(crate::tf!(
-                "Registry delete error: {}",
-                "Kayıt defterinden silinemedi: {}",
-                e
-            ))),
+            Err(e) => Err(anyhow::anyhow!(tf!("Registry delete error: {}", e))),
         },
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(e) => Err(anyhow::anyhow!(crate::tf!(
-            "Registry open error: {}",
-            "Kayıt defteri açılamadı: {}",
-            e
-        ))),
+        Err(e) => Err(anyhow::anyhow!(tf!("Registry open error: {}", e))),
     }
 }
 

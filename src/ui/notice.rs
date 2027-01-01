@@ -18,6 +18,7 @@ use crate::{
     CopyController,
     copy::recovery::{Action, Recovery},
 };
+use gpui::prelude::FluentBuilder;
 use gpui::*;
 use std::sync::Arc;
 
@@ -160,7 +161,7 @@ impl Render for NoticeWindow {
             .h(px(height))
             .bg(rgb(palette.card_bg))
             .rounded(px(12.))
-            .font_family("Inter")
+            .font_family(crate::ui::assets::font_family())
             .child(
                 div()
                     .absolute()
@@ -193,6 +194,9 @@ impl Render for NoticeWindow {
                     .left(px(SIDE_PADDING))
                     .top(px(64.))
                     .w(px(NOTICE_WIDTH - SIDE_PADDING * 2.))
+                    .when(crate::ui::assets::right_to_left(), |text| {
+                        text.text_right()
+                    })
                     .id("notice-text")
                     .h(px(height - 126.))
                     .overflow_scroll()

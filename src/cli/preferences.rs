@@ -31,11 +31,7 @@ pub fn settings(
             profile.update(|s| *s = Settings::default())?
         },
     };
-    let language = match settings.language {
-        mcopy::i18n::Language::Auto => t("System"),
-        mcopy::i18n::Language::En => "English",
-        mcopy::i18n::Language::Tr => "Türkçe",
-    };
+    let language = settings.language.name();
     let limit = if settings.limit == 0 {
         t("Unlimited").to_owned()
     } else {

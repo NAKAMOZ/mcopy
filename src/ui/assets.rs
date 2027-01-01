@@ -1,12 +1,21 @@
 use gpui::App;
 use std::borrow::Cow;
 
+/// Let the platform choose fonts for scripts outside the bundled Inter faces.
+pub(super) fn font_family() -> &'static str {
+    use crate::i18n::Language::*;
+    match crate::i18n::current() {
+        Zh | ZhTw | Ja | Ko | Ar | Hi | Bn | Th | Ur => ".SystemUIFont",
+        _ => "Inter",
+    }
+}
+
+pub(super) fn right_to_left() -> bool {
+    use crate::i18n::Language::*;
+    matches!(crate::i18n::current(), Ar | Ur)
+}
+
 /// The bundled Inter faces, embedded at compile time.
-///
-/// `Inter` is hardcoded as the UI font but is not installed by default on
-/// Windows or most Linux distros; without these, gpui silently falls back to a
-/// system font and the absolute-pixel layouts shift. Register them once per
-/// process before any window opens so `.font_family("Inter")` always resolves.
 const INTER_FONTS: &[&[u8]] = &[
     include_bytes!("../../assets/fonts/Inter-Regular.ttf"),
     include_bytes!("../../assets/fonts/Inter-Medium.ttf"),

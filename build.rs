@@ -6,7 +6,11 @@
 //! and the one that gets forgotten — leaving the shipped binary claiming an old
 //! version in its file properties.
 
+#[path = "build/locales.rs"]
+mod locales;
+
 fn main() {
+    locales::compile();
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rustc-check-cfg=cfg(mcopy_store)");
     if cfg!(feature = "microsoft-store")

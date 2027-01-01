@@ -132,15 +132,10 @@ impl Render for UpdatePrompt {
         self.ensure_appearance_observer(window);
         let palette = Palette::for_appearance(window.appearance());
 
-        let title: SharedString = crate::tf!(
-            "mcopy {} is available",
-            "mcopy {} yayımlandı",
-            self.info.version
-        )
-        .into();
+        let title: SharedString =
+            tf!("mcopy {} is available", self.info.version).into();
         let subtitle: SharedString =
-            crate::tf!("You have {}.", "Kurulu sürüm {}.", self.info.current)
-                .into();
+            tf!("You have {}.", self.info.current).into();
         let phase = self.phase();
         let detail = self.detail(&phase);
 
@@ -179,7 +174,7 @@ impl Render for UpdatePrompt {
             .h(px(HEIGHT))
             .bg(rgb(palette.card_bg))
             .rounded(px(12.))
-            .font_family("Inter")
+            .font_family(crate::ui::assets::font_family())
             .child(
                 div()
                     .absolute()
@@ -220,6 +215,9 @@ impl Render for UpdatePrompt {
                     .absolute()
                     .left(px(SIDE_PADDING))
                     .top(px(78.))
+                    .when(crate::ui::assets::right_to_left(), |text| {
+                        text.text_right()
+                    })
                     .id("update-detail")
                     .h(px(66.))
                     .overflow_scroll()

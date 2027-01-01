@@ -1,4 +1,5 @@
 use super::theme::{ACTION_BUTTON_WIDTH, ButtonTone, LOGO_ACCENT, Palette};
+use gpui::prelude::FluentBuilder;
 use gpui::*;
 
 pub fn surface_card(palette: &Palette) -> Div {
@@ -191,6 +192,7 @@ pub fn message_banner(
 
     div()
         .w_full()
+        .when(crate::ui::assets::right_to_left(), |text| text.text_right())
         .id("message-banner")
         .h(px(34.))
         .text_xs()
@@ -213,9 +215,14 @@ pub fn action_button(
         FontWeight::BOLD
     };
 
+    let min_width = match label {
+        "+" | "−" => 36.,
+        _ => ACTION_BUTTON_WIDTH,
+    };
     let base = div()
         .id(id)
-        .min_w(px(ACTION_BUTTON_WIDTH))
+        .min_w(px(min_width))
+        .whitespace_nowrap()
         .px_3()
         .h(px(32.))
         .flex()
@@ -223,7 +230,7 @@ pub fn action_button(
         .justify_center()
         .rounded_lg()
         .border_1()
-        .font_family("Inter")
+        .font_family(crate::ui::assets::font_family())
         .text_sm()
         .font_weight(weight)
         .child(crate::i18n::t(label).to_string());

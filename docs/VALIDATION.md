@@ -104,6 +104,13 @@ the first paste, change its limit, resume and switch to unlimited. Verify
 the first and third outputs and check that a newer clipboard selection
 survived. Repeat with a name conflict, long paths and Turkish characters.
 
+Run `cargo test --locked --test preferences` to exercise every language in
+a fresh CLI process. Check a long German or Russian button label, Japanese
+file names, both Chinese scripts, and Arabic and Urdu messages in the
+desktop windows. Confirm that labels, digits and file paths stay readable
+and that all actions remain reachable. Check the file manager labels
+after switching languages and relaunching the standalone app.
+
 In both the queued and active windows, check that the speed controls start
 hidden. Click the bottom-right arrow. The window should expand downward
 without moving the main buttons. Change the limit, collapse the panel and

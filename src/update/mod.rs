@@ -190,10 +190,10 @@ async fn verify(
 
     let expected =
         asset::expected_digest(&manifest, asset_name).ok_or_else(|| {
-            anyhow::anyhow!(crate::tf!(
+            anyhow::anyhow!(tf!(
                 "{asset_name} is not listed in {}",
-                "{asset_name} şu listede bulunamadı: {}",
-                checksums.name
+                checksums.name,
+                asset_name = asset_name
             ))
         })?;
 

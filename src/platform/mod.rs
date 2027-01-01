@@ -124,9 +124,8 @@ pub(crate) fn home_dir() -> anyhow::Result<String> {
 pub fn install_or_update_context_menu(exe_path: &Path) -> anyhow::Result<bool> {
     let location = location::classify(exe_path);
     if let Some(reason) = location.blocking_reason() {
-        anyhow::bail!(crate::tf!(
+        anyhow::bail!(tf!(
             "mcopy is running from a location that will not persist. {}",
-            "mcopy geçici bir konumdan çalışıyor. {}",
             reason.remedy()
         ));
     }

@@ -131,3 +131,71 @@ fn translated_help_errors_and_conflicts_keep_command_spellings() {
         "{invalid:?}"
     );
 }
+
+#[test]
+fn every_language_survives_restart_and_localizes_help() {
+    use clap::ValueEnum;
+    use mcopy::i18n::Language;
+
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    for &language in Language::value_variants() {
+        if language == Language::Auto {
+            continue;
+        }
+        let code = language.code();
+        success(root, &["settings", "set", "--language", code]);
+        let settings = success(root, &["settings"]);
+        let help = success(root, &["--help"]);
+        assert!(settings.contains(language.name()), "{code}: {settings}");
+        assert!(
+            help.contains("--language") && help.contains("paste"),
+            "{code}: {help}"
+        );
+        if language == Language::En {
+            assert!(help.contains("Usage:"));
+            continue;
+        }
+        let catalog: serde_json::Value = serde_json::from_slice(
+            &fs::read(format!("locales/{code}.json")).unwrap(),
+        )
+        .unwrap();
+        assert!(
+            settings.starts_with(catalog["Language"].as_str().unwrap()),
+            "{code}: {settings}"
+        );
+        for key in ["Usage:", "Commands:", "Options:", "Print help"] {
+            assert!(
+                help.contains(catalog[key].as_str().unwrap()),
+                "{code}: {key} in {help}"
+            );
+        }
+    }
+}
+
+#[test]
+fn regional_aliases_and_temporary_language_work_with_unicode_paths() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    success(root, &["settings", "set", "--language", "ZH-Hant"]);
+    assert!(success(root, &["settings"]).contains("語言 · 繁體中文"));
+    assert!(success(root, &["--lang=zh-CN", "--help"]).contains("选项"));
+    assert!(
+        success(root, &["--language", "pt-BR", "--help"]).contains("Opções")
+    );
+    let invalid = run(root, &["--language=de", "--limit", "xyz"]);
+    assert!(!invalid.status.success());
+    assert!(
+        String::from_utf8_lossy(&invalid.stderr).contains("Ungültiger Wert")
+    );
+    let name = "写真-{value}-ç.txt";
+    fs::write(root.join(name), "Привет").unwrap();
+    let copied =
+        success(root, &[name, "出力", "--language=ja", "--no-progress"]);
+    assert!(copied.contains("コピー"), "{copied}");
+    assert_eq!(
+        fs::read_to_string(root.join("出力").join(name)).unwrap(),
+        "Привет"
+    );
+    assert!(success(root, &["settings"]).contains("語言 · 繁體中文"));
+}

@@ -303,10 +303,10 @@ Command options override saved choices for one invocation. Only
 Missing values use defaults. Unreadable, damaged or unsupported settings
 fall back to defaults and remain untouched until you save or reset.
 
-- `--language auto` follows the system locale. Turkish (`tr`) and English
-  (`en`) are available. English is the fallback. Commands and options keep
-  their spelling. After saving a language, launch the standalone app once
-  without arguments to refresh the file manager menus.
+- `--language auto` follows the system locale and falls back to English.
+  Commands and options keep their spelling in every language. After saving a
+  language, launch the standalone app once without arguments to refresh
+  the file manager menus.
 - The initial speed is unlimited. `--verify` enables output verification
   and `--no-verify` skips the optional main output reread. By default direct
   copies verify and Paste asks. Resumable transfers always verify.
@@ -321,6 +321,31 @@ fall back to defaults and remain untouched until you save or reset.
 data in `mcopy` (Store LocalState, Windows LocalAppData, macOS Application
 Support or Linux XDG data home). An absolute `MCOPY_PROFILE_DIR` selects a
 separate directory for these two files when testing the CLI.
+
+### Interface languages
+
+Run `mcopy settings set --language de` to save German, or try
+`mcopy --language ja --help` for one invocation in Japanese.
+Use `mcopy settings set --language auto` to follow the system again.
+
+| Code | Language | Code | Language |
+| --- | --- | --- | --- |
+| `en` | English | `tr` | Türkçe |
+| `de` | Deutsch | `es` | Español |
+| `it` | Italiano | `nl` | Nederlands |
+| `ru` | Русский | `fr` | Français |
+| `zh` | 简体中文 | `zh-TW` | 繁體中文 |
+| `ja` | 日本語 | `pt` | Português (Brasil) |
+| `ko` | 한국어 | `pl` | Polski |
+| `uk` | Українська | `id` | Bahasa Indonesia |
+| `ar` | العربية | `hi` | हिन्दी |
+| `vi` | Tiếng Việt | `bn` | বাংলা |
+| `th` | ไทย | `ur` | اردو |
+
+Automatic selection uses the base language for regional locales such as
+`es-MX`. Chinese uses the script when specified, otherwise Taiwan, Hong Kong
+and Macao use Traditional Chinese and other regions use Simplified Chinese.
+The translations are bundled with the app and work offline.
 
 ## How It Works
 

@@ -382,9 +382,9 @@ impl ClipboardStore {
 
         if let Err(error) = renamed {
             let _ = std::fs::remove_file(&staging_path);
-            anyhow::bail!(crate::tf!(
+            anyhow::bail!(tf!(
                 "could not commit the clipboard payload: {error}",
-                "pano seçimi kaydedilemedi: {error}"
+                error = error
             ));
         }
 
@@ -406,9 +406,9 @@ impl ClipboardStore {
         match std::fs::remove_file(self.payload_path()) {
             Ok(()) => log_debug!("cleared the clipboard payload"),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {},
-            Err(error) => anyhow::bail!(crate::tf!(
+            Err(error) => anyhow::bail!(tf!(
                 "could not clear the clipboard selection: {error}",
-                "pano seçimi temizlenemedi: {error}"
+                error = error
             )),
         }
         Ok(())

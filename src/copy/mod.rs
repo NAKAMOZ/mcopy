@@ -72,9 +72,8 @@ impl CopySummary {
             } else {
                 crate::i18n::t("Copy incomplete")
             };
-            anyhow::bail!(crate::tf!(
+            anyhow::bail!(tf!(
                 "{status}: {} copied, {} skipped, {} failed, {} cancelled{}",
-                "{status}: {} kopyalandı, {} atlandı, {} başarısız, {} iptal edildi{}",
                 self.copied,
                 self.skipped,
                 self.failed,
@@ -82,7 +81,8 @@ impl CopySummary {
                 self.failures
                     .iter()
                     .map(|f| format!("\n{f}"))
-                    .collect::<String>()
+                    .collect::<String>(),
+                status = status
             ));
         }
         Ok(())

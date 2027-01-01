@@ -5,6 +5,7 @@
 #include <wrl.h>
 #include <cstdio>
 #include <cwchar>
+#include "MenuLabels.h"
 
 using Microsoft::WRL::ComPtr;
 
@@ -12,6 +13,12 @@ using Microsoft::WRL::ComPtr;
 
 int wmain(int argc, wchar_t** argv) {
     CHECK(argc >= 2);
+    CHECK(menuLabels({}, 0x0407).code == "de");
+    CHECK(menuLabels({}, 0x0404).code == "zh-TW");
+    CHECK(menuLabels({}, 0x0804).code == "zh");
+    CHECK(menuLabels("{\"language\":\"ja\"}", 0x0409).code == "ja");
+    CHECK(menuLabels("{\"language\":\"auto\"}", 0x041f).code == "tr");
+    CHECK(menuLabels("{\"language\":\"en\"}", 0x041f).code == "en");
     CHECK(SUCCEEDED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED)));
     auto dll = LoadLibraryExW(L".\\mcopyExplorer.dll", nullptr, 0);
     CHECK(dll);
@@ -32,8 +39,10 @@ int wmain(int argc, wchar_t** argv) {
         PWSTR title = nullptr;
         CHECK(SUCCEEDED(command->GetTitle(nullptr, &title)) && title);
         bool copy = _wcsicmp(argv[i], L"{72ACFD1F-42F1-4FB8-9075-FEB3A865272C}") == 0;
-        CHECK(!wcscmp(title, copy ? L"Copy with mcopy" : L"Paste with mcopy") ||
-              !wcscmp(title, copy ? L"mcopy ile kopyala" : L"mcopy ile yap\u0131\u015ft\u0131r"));
+        bool known = false;
+        for (const auto& row : labels)
+            if (!wcscmp(title, copy ? row.copy : row.paste)) known = true;
+        CHECK(known);
         char utf8[256];
         CHECK(WideCharToMultiByte(CP_UTF8, 0, title, -1, utf8, sizeof(utf8), nullptr, nullptr));
         std::printf("%ls %s\n", argv[i], utf8);

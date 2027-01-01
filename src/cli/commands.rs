@@ -28,7 +28,6 @@ pub fn run_shell_install() -> anyhow::Result<()> {
     if let Some(reason) = location.blocking_reason() {
         anyhow::bail!(mcopy::tf!(
             "mcopy is running from a location that will not persist. {}",
-            "mcopy geçici bir konumdan çalışıyor. {}",
             reason.remedy()
         ));
     }
@@ -47,7 +46,7 @@ pub fn run_shell_install() -> anyhow::Result<()> {
         log_error!("Modern Explorer menu registration failed: {error}");
         anyhow::bail!(mcopy::tf!(
             "The classic menu is available. Windows 11 menu registration failed: {error}",
-            "Klasik menü kullanılabilir. Windows 11 menüsü kaydedilemedi: {error}"
+            error = error
         ));
     }
 
@@ -83,11 +82,10 @@ pub fn run_shell_uninstall(all_users: bool) -> anyhow::Result<()> {
 #[cfg(all(windows, not(mcopy_store)))]
 fn remove_machine_wide_entries() -> anyhow::Result<()> {
     if !is_elevated::is_elevated() {
-        anyhow::bail!(mcopy::tf!(
+        anyhow::bail!(mcopy::i18n::t(
             "Removing the machine-wide entries left by mcopy 0.2 requires \
              administrator rights. Open a terminal with \"Run as \
-             administrator\" and run: mcopy shell-uninstall --all-users",
-            "mcopy 0.2 sistem kayıtlarını kaldırmak için yönetici hakları gerekiyor. Terminali yönetici olarak açıp mcopy shell-uninstall --all-users komutunu çalıştırın."
+             administrator\" and run: mcopy shell-uninstall --all-users"
         ));
     }
 
@@ -156,11 +154,7 @@ pub fn run_status() -> anyhow::Result<()> {
     } else {
         outln!(
             "{}",
-            mcopy::tf!(
-                "{} item(s) selected:",
-                "{} öğe seçildi:",
-                state.items().len()
-            )
+            mcopy::tf!("{} item(s) selected:", state.items().len())
         );
         for item in state.items() {
             let path = normalize_path(item.clone());
@@ -374,7 +368,7 @@ pub async fn run_paste(
                     Err(error) if summary.succeeded() => {
                         let message = mcopy::tf!(
                             "Transfer complete, but the selection could not be cleared. {error}",
-                            "Aktarım tamamlandı ancak seçim temizlenemedi. {error}"
+                            error = error
                         );
                         log_error!("{message}");
                         progress_clone.fail(message.clone());
@@ -445,7 +439,6 @@ fn validate_output(
     if overlap? {
         anyhow::bail!(mcopy::tf!(
             "The destination overlaps a selected source. Choose another folder instead of {}.",
-            "Hedef, seçilen bir kaynakla çakışıyor. {} yerine başka bir klasör seçin.",
             target.display()
         ));
     }
@@ -454,7 +447,6 @@ fn validate_output(
         if !target.is_dir() {
             anyhow::bail!(mcopy::tf!(
                 "The paste destination is not a folder: {}",
-                "Yapıştırma hedefi klasör değil: {}",
                 target.display()
             ));
         }
@@ -462,7 +454,6 @@ fn validate_output(
         std::fs::create_dir_all(target).map_err(|error| {
             anyhow::anyhow!(mcopy::tf!(
                 "Could not create the destination folder {}: {}",
-                "Hedef klasör oluşturulamadı ({}): {}",
                 target.display(),
                 describe_io_error(&error)
             ))
@@ -481,7 +472,6 @@ fn validate_output(
         Err(error) => {
             anyhow::bail!(mcopy::tf!(
                 "Cannot write to {}: {}",
-                "Hedefe yazılamıyor ({}): {}",
                 target.display(),
                 describe_io_error(&error)
             ));
@@ -560,7 +550,7 @@ async fn run_bare_launch() {
                 "{}",
                 mcopy::tf!(
                     "Could not determine where mcopy is running from: {error}",
-                    "mcopy konumu belirlenemedi: {error}"
+                    error = error
                 )
             );
             return;
@@ -611,7 +601,6 @@ fn recovery_progress() -> mcopy::ProgressCallback {
                 "{}",
                 mcopy::tf!(
                     "Copying {} from byte {}",
-                    "{} kopyalanıyor, başlangıç konumu {} bayt",
                     u.file_name,
                     u.file_bytes
                 )
@@ -664,8 +653,8 @@ async fn run_legacy(args: Args, settings: Settings) -> anyhow::Result<()> {
         src = src.canonicalize()?;
     }
 
-    outln!("{}", mcopy::tf!("Source: {:?}", "Kaynak: {:?}", src));
-    outln!("{}", mcopy::tf!("Target: {:?}", "Hedef: {:?}", dst));
+    outln!("{}", mcopy::tf!("Source: {:?}", src));
+    outln!("{}", mcopy::tf!("Target: {:?}", dst));
 
     let start = Instant::now();
 
@@ -693,7 +682,6 @@ async fn run_legacy(args: Args, settings: Settings) -> anyhow::Result<()> {
                 Box::new(move |u: ProgressUpdate| {
                     progress.set_message(mcopy::tf!(
                         "{} items processed · scanning · {}",
-                        "{} öğe işlendi · taranıyor · {}",
                         u.processed_files,
                         u.file_name
                     ));
@@ -717,15 +705,9 @@ async fn run_legacy(args: Args, settings: Settings) -> anyhow::Result<()> {
 
     // Collect files, directories, and symlinks.
     let files = mcopy::collect_files_with_control(&src, &dst, &control).await?;
-    outln!(
-        "{}",
-        mcopy::tf!("Total items: {}", "Toplam öğe: {}", files.len())
-    );
+    outln!("{}", mcopy::tf!("Total items: {}", files.len()));
 
-    outln!(
-        "{}",
-        mcopy::tf!("Concurrency: {}", "İşçi sayısı: {}", concurrency)
-    );
+    outln!("{}", mcopy::tf!("Concurrency: {}", concurrency));
 
     // Set up the legacy terminal progress bars.
     let summary = if !args.no_progress {
@@ -733,7 +715,11 @@ async fn run_legacy(args: Args, settings: Settings) -> anyhow::Result<()> {
         let overall = multi.add(ProgressBar::new(files.len() as u64));
         overall.set_style(
             ProgressStyle::default_bar()
-                .template(if mcopy::i18n::turkish() { "[{elapsed_precise}] [{bar:40.cyan/blue}] {pos}/{len} öğe (%{percent})" } else { "[{elapsed_precise}] [{bar:40.cyan/blue}] {pos}/{len} items ({percent}%)" })
+                .template(&format!(
+                    "[{{elapsed_precise}}] [{{bar:40.cyan/blue}}] {{pos}}/{{len}} {} ({})",
+                    mcopy::i18n::t("items"),
+                    if mcopy::i18n::current() == mcopy::i18n::Language::Tr { "%{percent}" } else { "{percent}%" }
+                ))
                 .unwrap()
                 .progress_chars("=>-"),
         );
@@ -755,7 +741,6 @@ async fn run_legacy(args: Args, settings: Settings) -> anyhow::Result<()> {
                 ProgressPhase::Started => {
                     current_clone.set_message(mcopy::tf!(
                         "Copying: {}",
-                        "Kopyalanıyor: {}",
                         update.file_name
                     ));
                 },
@@ -763,7 +748,6 @@ async fn run_legacy(args: Args, settings: Settings) -> anyhow::Result<()> {
                 ProgressPhase::Finished => {
                     current_clone.set_message(mcopy::tf!(
                         "Completed: {}",
-                        "Tamamlandı: {}",
                         update.file_name
                     ));
                     overall_clone.set_position(update.processed_files as u64);
@@ -771,7 +755,6 @@ async fn run_legacy(args: Args, settings: Settings) -> anyhow::Result<()> {
                 ProgressPhase::Skipped => {
                     current_clone.set_message(mcopy::tf!(
                         "Skipped: {}",
-                        "Atlandı: {}",
                         update.file_name
                     ));
                     overall_clone.set_position(update.processed_files as u64);
@@ -783,8 +766,8 @@ async fn run_legacy(args: Args, settings: Settings) -> anyhow::Result<()> {
                         .unwrap_or(mcopy::i18n::t("unknown error"));
                     current_clone.set_message(mcopy::tf!(
                         "Failed ({reason}): {}",
-                        "Başarısız ({reason}): {}",
-                        update.file_name
+                        update.file_name,
+                        reason = reason
                     ));
                     overall_clone.set_position(update.processed_files as u64);
                 },
@@ -822,7 +805,6 @@ async fn run_legacy(args: Args, settings: Settings) -> anyhow::Result<()> {
         "{}",
         mcopy::tf!(
             "\nTotal time: {}",
-            "\nToplam süre: {}",
             mcopy::i18n::duration(elapsed.as_millis() as u64)
         )
     );
@@ -832,12 +814,7 @@ async fn run_legacy(args: Args, settings: Settings) -> anyhow::Result<()> {
 fn report_counts(summary: &CopySummary) {
     outln!(
         "{}",
-        mcopy::tf!(
-            "{} copied, {} skipped",
-            "{} kopyalandı, {} atlandı",
-            summary.copied,
-            summary.skipped
-        )
+        mcopy::tf!("{} copied, {} skipped", summary.copied, summary.skipped)
     );
     if summary.skipped > 0 {
         errln!("{}", mcopy::i18n::t("Skipped items were not verified."));

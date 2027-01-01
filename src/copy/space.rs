@@ -80,7 +80,7 @@ impl Budget {
     fn shortage(&self) -> Option<ItemOutcome> {
         (self.required > self.available).then(|| ItemOutcome::Failed(
             CopyErrorKind::NoSpace,
-            crate::tf!("Not enough free space. Estimated {} bytes needed, {} available.", "Yeterli boş alan yok. Tahmini gereken alan {} bayt, kullanılabilir alan {} bayt.", self.required,self.available)
+            tf!("Not enough free space. Estimated {} bytes needed, {} available.", self.required,self.available)
         ))
     }
 }

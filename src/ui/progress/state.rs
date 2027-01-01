@@ -523,7 +523,7 @@ impl CopyProgressSnapshot {
         )];
 
         if let Some(rate) = self.bytes_per_sec {
-            parts.push(crate::tf!("{}/s", "{}/sn", format_bytes(rate)));
+            parts.push(tf!("{}/s", format_bytes(rate)));
         }
         if let Some(eta) = self.eta_seconds {
             parts.push(format_eta(eta));
@@ -545,25 +545,15 @@ impl CopyProgressSnapshot {
             if !self.is_terminal() && self.space_notice.is_some() {
                 return self.space_notice.clone();
             }
-            return (self.skipped_files > 0).then(|| {
-                crate::tf!(
-                    "{} skipped, not verified",
-                    "{} öğe atlandı, doğrulanmadı",
-                    self.skipped_files
-                )
-            });
+            return (self.skipped_files > 0)
+                .then(|| tf!("{} skipped, not verified", self.skipped_files));
         }
 
-        let noun = if self.failed_files == 1 {
-            "item"
-        } else {
-            "items"
-        };
         let kind = self.dominant_error.unwrap_or(CopyErrorKind::Other);
-        let mut summary = if crate::i18n::turkish() {
-            format!("{} öğe başarısız: {}", self.failed_files, kind.describe())
+        let mut summary = if self.failed_files == 1 {
+            tf!("{} item failed: {}", self.failed_files, kind.describe())
         } else {
-            format!("{} {noun} failed: {}", self.failed_files, kind.describe())
+            tf!("{} items failed: {}", self.failed_files, kind.describe())
         };
 
         if let Some(hint) = kind.hint() {
@@ -637,13 +627,13 @@ pub(crate) fn format_eta(seconds: u64) -> String {
     if seconds >= 3600 {
         let h = seconds / 3600;
         let m = (seconds % 3600) / 60;
-        crate::tf!("{h}h {m}m left", "{h} sa {m} dk kaldı")
+        tf!("{h}h {m}m left", h = h, m = m)
     } else if seconds >= 60 {
         let m = seconds / 60;
         let s = seconds % 60;
-        crate::tf!("{m}m {s}s left", "{m} dk {s} sn kaldı")
+        tf!("{m}m {s}s left", m = m, s = s)
     } else {
-        crate::tf!("{seconds}s left", "{seconds} sn kaldı")
+        tf!("{seconds}s left", seconds = seconds)
     }
 }
 
@@ -908,9 +898,9 @@ mod tests {
     }
 
     #[test]
-    fn turkish_window_text_and_queue_controls() {
+    fn localized_window_text_and_queue_controls() {
         // Language is process-wide. Keep English regression tests isolated.
-        const CHILD: &str = "MCOPY_TURKISH_WINDOW_TEST";
+        const CHILD: &str = "MCOPY_LOCALIZED_WINDOW_TEST";
         if std::env::var_os(CHILD).is_none() {
             let status =
                 std::process::Command::new(std::env::current_exe().unwrap())
@@ -952,6 +942,26 @@ mod tests {
         assert_eq!(
             progress.snapshot().window_title(&control),
             "mcopy - İptal edildi"
+        );
+        use crate::i18n::{Language, format_timestamp};
+        use std::time::UNIX_EPOCH;
+        Language::De.select();
+        assert_eq!(format_eta(125), "Noch 2 Min. 5 Sek.");
+        assert_eq!(format_bytes(1572864), "1,5 MB");
+        assert_eq!(format_timestamp(Some(UNIX_EPOCH)), "01.01.1970 00:00 UTC");
+        Language::Ja.select();
+        assert_eq!(format_eta(125), "残り 2 分 5 秒");
+        assert_eq!(format_bytes(1572864), "1.5 MB");
+        assert_eq!(
+            format_timestamp(Some(UNIX_EPOCH)),
+            "1970年01月01日 00:00 UTC"
+        );
+        assert!(!crate::ui::assets::right_to_left());
+        Language::Ar.select();
+        assert!(crate::ui::assets::right_to_left());
+        assert_eq!(
+            progress.snapshot().window_title(&control),
+            "mcopy - تم الإلغاء"
         );
     }
 

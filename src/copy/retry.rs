@@ -60,9 +60,8 @@ impl CopySummary {
             if let Some(expected) = &failure.parent
                 && parent.canonicalize().as_ref().ok() != Some(expected)
             {
-                anyhow::bail!(crate::tf!(
+                anyhow::bail!(tf!(
                     "The destination folder changed. Check {} before pasting again.",
-                    "Hedef klasör değişti. Yeniden yapıştırmadan önce kontrol edin: {}",
                     parent.display()
                 ));
             }

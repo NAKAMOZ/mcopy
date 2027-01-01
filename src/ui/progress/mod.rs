@@ -208,7 +208,7 @@ impl Render for ProgressWindow {
             surface_card(&palette)
                 .size_full()
                 .overflow_hidden()
-                .font_family("Inter")
+                .font_family(crate::ui::assets::font_family())
                 .child(
                     body.child(actions.child(self.speed_toggle(&palette, cx))),
                 )
@@ -419,9 +419,8 @@ impl Render for ProgressWindow {
                     .flex_col()
                     .gap_1()
                     .child(drag_region(status_text(
-                        crate::tf!(
+                        tf!(
                             "{} failed · {} copied · {} skipped",
-                            "{} başarısız · {} kopyalandı · {} atlandı",
                             snapshot.failed_files,
                             snapshot.completed_files,
                             snapshot.skipped_files
@@ -475,9 +474,8 @@ impl Render for ProgressWindow {
                         ))
                         .child(file_name_row(
                             if ready {
-                                crate::tf!(
+                                tf!(
                                     "{} selected",
-                                    "{} seçildi",
                                     format_bytes(snapshot.total_bytes)
                                 )
                             } else {
@@ -527,7 +525,7 @@ fn resolve_visual_state(
                 counter_primary_color: palette.muted_text,
                 counter_secondary_color: palette.soft_text,
                 progress_fill: palette.error_text,
-                primary_label: t("Failed"),
+                primary_label: "Failed",
                 primary_tone: ButtonTone::Primary,
                 file_placeholder: t("Could not complete the copy operation."),
             }
@@ -539,7 +537,7 @@ fn resolve_visual_state(
                 counter_primary_color: palette.muted_text,
                 counter_secondary_color: palette.soft_text,
                 progress_fill: palette.warning_fill,
-                primary_label: t("Stopped"),
+                primary_label: "Stopped",
                 primary_tone: ButtonTone::Primary,
                 file_placeholder: t("Copy stopped before the next item."),
             }
@@ -550,7 +548,7 @@ fn resolve_visual_state(
                 counter_primary_color: palette.title_text,
                 counter_secondary_color: palette.muted_text,
                 progress_fill: palette.success_fill,
-                primary_label: t("Done"),
+                primary_label: "Done",
                 primary_tone: ButtonTone::Primary,
                 file_placeholder: t("All items were copied."),
             }
@@ -562,7 +560,7 @@ fn resolve_visual_state(
             counter_primary_color: palette.muted_text,
             counter_secondary_color: palette.soft_text,
             progress_fill: palette.warning_fill,
-            primary_label: t("Pause"),
+            primary_label: "Pause",
             primary_tone: ButtonTone::Primary,
             file_placeholder: t("Finishing active copies before exit."),
         }
@@ -584,7 +582,7 @@ fn resolve_visual_state(
             counter_primary_color: palette.title_text,
             counter_secondary_color: palette.muted_text,
             progress_fill: palette.active_fill,
-            primary_label: t("Pause"),
+            primary_label: "Pause",
             primary_tone: ButtonTone::Primary,
             file_placeholder: t("Preparing the copy queue."),
         }

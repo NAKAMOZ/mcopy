@@ -22,48 +22,72 @@ pub fn parse(default_language: Language) -> Args {
                 .map(str::to_owned)
         };
         if let Some(name) = name
-            && let Ok(lang) = Language::from_str(&name, false)
+            && let Ok(lang) = Language::from_str(&name, true)
         {
             language = lang;
         }
     }
     language.select();
     Args::try_parse().unwrap_or_else(|error| {
-        if !mcopy::i18n::turkish() {
+        if mcopy::i18n::current() == Language::En {
             error.exit();
         }
         if error.use_stderr() {
             use clap::error::{ContextKind as Key, ErrorKind};
-            let get = |key| error.get(key).map(ToString::to_string).unwrap_or_default();
+            let get = |key| {
+                error.get(key).map(ToString::to_string).unwrap_or_default()
+            };
             let arg = get(Key::InvalidArg);
             let value = get(Key::InvalidValue);
             let detail = match error.kind() {
-                ErrorKind::MissingRequiredArgument => format!("Zorunlu argüman eksik: {arg}"),
-                ErrorKind::ArgumentConflict => format!("{arg} ve {} birlikte kullanılamaz.", get(Key::PriorArg)),
-                ErrorKind::InvalidSubcommand => format!("Geçersiz komut: {}", get(Key::InvalidSubcommand)),
-                ErrorKind::UnknownArgument => format!("Bilinmeyen argüman: {arg}"),
-                _ if value.is_empty() => format!("Eksik veya geçersiz argüman: {arg}"),
-                _ => format!("{arg} için geçersiz değer: {value}"),
+                ErrorKind::MissingRequiredArgument => {
+                    mcopy::tf!("Missing required argument: {arg}", arg = arg)
+                },
+                ErrorKind::ArgumentConflict => mcopy::tf!(
+                    "{arg} cannot be used with {}.",
+                    get(Key::PriorArg),
+                    arg = arg
+                ),
+                ErrorKind::InvalidSubcommand => mcopy::tf!(
+                    "Invalid command: {}",
+                    get(Key::InvalidSubcommand)
+                ),
+                ErrorKind::UnknownArgument => {
+                    mcopy::tf!("Unknown argument: {arg}", arg = arg)
+                },
+                _ if value.is_empty() => {
+                    mcopy::tf!("Missing or invalid argument: {arg}", arg = arg)
+                },
+                _ => mcopy::tf!(
+                    "Invalid value for {arg}: {value}",
+                    arg = arg,
+                    value = value
+                ),
             };
-            mcopy::errln!("Hata: {detail}");
+            mcopy::errln!("{}: {detail}", t("Error"));
             if let Some(values) = error.get(Key::ValidValue) {
-                mcopy::errln!("Olası değerler: {values}");
+                mcopy::errln!("{} {values}", t("Possible values:"));
             }
-            mcopy::errln!("Kullanım bilgisi için --help seçeneğini kullanın.");
+            mcopy::errln!("{}", t("Use --help for usage information."));
         } else {
-            mcopy::outln!("{}", error.to_string()
-                .replace("Possible values:", "Olası değerler:")
-                .replace(" (see a summary with '-h')", " (özet için '-h')")
-                .replace(" (see more with '--help')", " (ayrıntılar için '--help')")
-                .replace("Usage:", "Kullanım:")
-                .replace("Commands:", "Komutlar:")
-                .replace("Arguments:", "Argümanlar:")
-                .replace("Options:", "Seçenekler:")
-                .replace("possible values:", "olası değerler:")
-                .replace("default:", "varsayılan:")
-                .replace("Print this message or the help of the given subcommand(s)", "Bu iletiyi veya seçilen komutun yardımını göster")
-                .replace("Print help", "Yardımı göster")
-                .replace("Print version", "Sürümü göster"));
+            let mut help = error.to_string();
+            for label in [
+                "Possible values:",
+                "(see a summary with '-h')",
+                "(see more with '--help')",
+                "Usage:",
+                "Commands:",
+                "Arguments:",
+                "Options:",
+                "possible values:",
+                "default:",
+                "Print this message or the help of the given subcommand(s)",
+                "Print help",
+                "Print version",
+            ] {
+                help = help.replace(label, t(label));
+            }
+            mcopy::outln!("{help}");
         }
         std::process::exit(error.exit_code())
     })
@@ -107,7 +131,7 @@ pub struct Args {
 
 #[derive(clap::Args, Debug)]
 pub struct Options {
-    #[arg(long, global = true, value_enum, alias = "lang", help = t("Interface language (auto follows the system)"))]
+    #[arg(long, global = true, value_enum, ignore_case = true, alias = "lang", help = t("Interface language (auto follows the system)"))]
     pub language: Option<Language>,
     #[arg(long, global = true, alias = "speed-limit", value_name = "MiB/s", help = t("Combined transfer limit in MiB/s (0 = unlimited)"))]
     pub limit: Option<u32>,

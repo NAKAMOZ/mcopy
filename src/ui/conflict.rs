@@ -90,26 +90,17 @@ impl Render for ConflictWindow {
         } else {
             crate::i18n::t("File already exists")
         };
-        let source = crate::tf!(
-            "Source · {}",
-            "Kaynak · {}",
-            self.request_info.src.display()
-        );
-        let destination = crate::tf!(
-            "Destination · {}",
-            "Hedef · {}",
-            self.request_info.dst.display()
-        );
+        let source = tf!("Source · {}", self.request_info.src.display());
+        let destination =
+            tf!("Destination · {}", self.request_info.dst.display());
 
-        let src_line = crate::tf!(
+        let src_line = tf!(
             "Source   {} · {}",
-            "Kaynak   {} · {}",
             format_bytes(self.request_info.src_size),
             format_timestamp(self.request_info.src_modified)
         );
-        let dst_line = crate::tf!(
+        let dst_line = tf!(
             "Existing   {} · {}",
-            "Mevcut   {} · {}",
             format_bytes(self.request_info.dst_size),
             format_timestamp(self.request_info.dst_modified)
         );
@@ -148,7 +139,7 @@ impl Render for ConflictWindow {
             .h(px(CONFLICT_HEIGHT))
             .bg(rgb(palette.card_bg))
             .rounded(px(12.))
-            .font_family("Inter")
+            .font_family(crate::ui::assets::font_family())
             .px(px(SIDE_PADDING))
             .py(px(18.))
             .flex()

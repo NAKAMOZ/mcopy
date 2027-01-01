@@ -101,18 +101,13 @@ async fn stamp(path: &Path, c: &CopyController) -> Result<Option<Stamp>> {
     };
     ensure!(
         meta.is_file(),
-        crate::tf!(
-            "Expected regular file at {}",
-            "Normal bir dosya bekleniyordu: {}",
-            path.display()
-        )
+        tf!("Expected regular file at {}", path.display())
     );
     #[cfg(windows)]
     ensure!(
         super::streams::names(path).await?.is_empty(),
-        crate::tf!(
+        tf!(
             "Resumable copies cannot checkpoint named streams. Use a direct copy for {}",
-            "Adlandırılmış akışlar kurtarma kaydına eklenemez. Doğrudan kopyalayın: {}",
             path.display()
         )
     );
@@ -192,9 +187,8 @@ impl Recovery {
 
     pub fn description(&self) -> Result<String> {
         let (plan, cursor) = self.load()?;
-        Ok(crate::tf!(
+        Ok(tf!(
             "{} → {} ({} of {} files complete)",
-            "{} → {} ({}/{} dosya tamamlandı)",
             plan.root.display(),
             plan.target.display(),
             cursor.done,
@@ -273,9 +267,8 @@ impl Recovery {
         for item in &items {
             match &item.kind {
                 CopyItemKind::File | CopyItemKind::Directory => {},
-                CopyItemKind::Symlink { .. } => bail!(crate::tf!(
+                CopyItemKind::Symlink { .. } => bail!(tf!(
                     "Resumable copies require regular files and folders. Link at {}",
-                    "Sürdürülebilir kopyalama yalnızca normal dosya ve klasörleri destekler. Bağlantı: {}",
                     item.src.display()
                 )),
                 CopyItemKind::Unreadable { message, .. } => {
@@ -359,9 +352,9 @@ impl Recovery {
         if skipped > 0 {
             space::notice(
                 c,
-                &crate::tf!(
+                &tf!(
                     "{skipped} skipped items were not verified.",
-                    "Atlanan {skipped} öğe doğrulanmadı."
+                    skipped = skipped
                 ),
             );
         }
@@ -397,11 +390,7 @@ impl Recovery {
             ensure!(
                 dir.symlink_metadata()?.is_dir()
                     && dir.canonicalize()? == *expected,
-                crate::tf!(
-                    "Destination directory changed: {}",
-                    "Hedef klasör değişti: {}",
-                    dir.display()
-                )
+                tf!("Destination directory changed: {}", dir.display())
             );
         }
         for (index, item) in plan.files.iter().enumerate() {
@@ -415,11 +404,7 @@ impl Recovery {
             );
             ensure!(
                 stamp(&item.src, c).await?.as_ref() == Some(&item.source),
-                crate::tf!(
-                    "Source changed: {}",
-                    "Kaynak değişti: {}",
-                    item.src.display()
-                )
+                tf!("Source changed: {}", item.src.display())
             );
             let dst = stamp(&item.dst, c).await?;
             let published =
@@ -427,9 +412,8 @@ impl Recovery {
             if index < cursor.done {
                 ensure!(
                     published,
-                    crate::tf!(
+                    tf!(
                         "Completed destination changed: {}",
-                        "Tamamlanan hedef değişti: {}",
                         item.dst.display()
                     )
                 );
@@ -448,11 +432,7 @@ impl Recovery {
             }
             ensure!(
                 dst == item.original,
-                crate::tf!(
-                    "Destination changed: {}",
-                    "Hedef değişti: {}",
-                    item.dst.display()
-                )
+                tf!("Destination changed: {}", item.dst.display())
             );
             let offset = cursor.stage.as_ref().map_or(0, |s| s.offset);
             ensure!(
@@ -463,11 +443,7 @@ impl Recovery {
             match space::available(&item.parent) {
                 Ok((_, free)) => ensure!(
                     remaining <= free,
-                    crate::tf!(
-                        "Not enough free space for {}",
-                        "Yeterli boş alan yok: {}",
-                        item.dst.display()
-                    )
+                    tf!("Not enough free space for {}", item.dst.display())
                 ),
                 Err(_) => space::notice(c, space::UNKNOWN),
             }
@@ -556,11 +532,7 @@ impl Recovery {
                 Hash::from(hash.finalize()) == item.source.hash
                     && stamp(&item.src, c).await?.as_ref()
                         == Some(&item.source),
-                crate::tf!(
-                    "Source changed: {}",
-                    "Kaynak değişti: {}",
-                    item.src.display()
-                )
+                tf!("Source changed: {}", item.src.display())
             );
             ensure!(
                 digest(&path, c).await? == Some(item.source.hash),
@@ -573,11 +545,7 @@ impl Recovery {
             );
             ensure!(
                 stamp(&item.dst, c).await? == item.original,
-                crate::tf!(
-                    "Destination changed: {}",
-                    "Hedef değişti: {}",
-                    item.dst.display()
-                )
+                tf!("Destination changed: {}", item.dst.display())
             );
             ensure!(
                 c.wait_until_resumed().await,

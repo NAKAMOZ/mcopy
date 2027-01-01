@@ -11,9 +11,10 @@
 //!
 //! The re-exports below keep `mcopy::CopyController` and friends resolvable.
 
+#[macro_use]
+pub mod i18n;
 pub mod clipboard;
 pub mod copy;
-pub mod i18n;
 pub mod platform;
 pub mod profile;
 pub mod ui;
